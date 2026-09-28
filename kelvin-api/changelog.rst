@@ -16,6 +16,8 @@ v5.1.0 (TBD)
    and answer with all users, without an error.
    Upgrade all Kelvin instances in the domain before clients use the ``roles`` parameter.
 
+* Added: The app can be installed on UCS 5.3.
+  The minimum UCS 5.2 version stays 5.2-6 errata515.
 * Fixed (version 2 API only): The user search ignored the ``roles`` parameter and returned all users.
   The parameter can be repeated,
   and a user matches when they have each given role, at any of their schools.
