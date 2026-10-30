@@ -62,6 +62,10 @@ and values of these variables that are set inside the container with ``ucr set``
 * Fixed: Creating a school no longer adds the role of a single server to the Primary Directory Node if the host doesn't set the UCR variable ``ucsschool/singlemaster``,
   as on a multi-server domain.
   Before, the empty value that the join script copied into the container hid the error (:uv:bug:`52934`).
+* Changed: Searches with many results are answered faster.
+  The Kelvin REST API runs the Python garbage collector less often
+  and no longer scans the objects created during startup.
+  Listing 3550 users with the version 2 API takes 40 % less time.
 
 v5.1.0 (TBD)
 ------------
