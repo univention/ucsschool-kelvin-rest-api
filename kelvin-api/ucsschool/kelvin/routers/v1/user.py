@@ -1239,8 +1239,6 @@ async def complete_update(  # noqa: C901
         if not passed, the current value is kept
     - **birthday**: birthday of user (optional, format: **YYYY-MM-DD**)
     - **disabled**: whether the user should be created
-    - **alter_dhcpd_base**: whether the UCR variable dhcpd/ldap/base should be modified during school
-        creation on singleserver environments. (optional, **currently non-functional!**)
     - **kelvin_password_hashes**: Password hashes to be stored unchanged in
         OpenLDAP (optional)
     - **ucsschool_roles**: List of ucsschool_roles strings the user has in addition to

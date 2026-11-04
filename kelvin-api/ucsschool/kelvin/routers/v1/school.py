@@ -264,8 +264,10 @@ async def school_create(
 
     **Parameters**
 
-    - **alter_dhcpd_base**: whether the UCR variable dhcpd/ldap/base should be modified during school
-        creation on singleserver environments. (optional, **currently non-functional!**)
+    - **alter_dhcpd_base**: doesn't change the UCR variable dhcpd/ldap/base, which is
+        synchronized from the host and never modified by the API. `false` suppresses the
+        warning if a school is created on a single server whose host doesn't set
+        dhcpd/ldap/base. (optional, **deprecated**)
 
     **Request Body**
 
