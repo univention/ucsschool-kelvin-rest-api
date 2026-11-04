@@ -53,6 +53,14 @@ endif
 		exit 1; \
 	fi
 
+.host-ucr-configured:
+	@for name in base base-defaults base-forced base-ldap base-schedule; do \
+		if [ ! -f $(VM_CONF_DIR)/host-ucr/$$name.conf ]; then \
+			echo "Error: $(VM_CONF_DIR)/host-ucr/$$name.conf not found. Run 'make fetch-vm-data TARGET=hostname' first."; \
+			exit 1; \
+		fi; \
+	done
+
 
 fetch-vm-data: .get-target ## Fetches necessary information from a UCS host, to use its UDM REST API for a local Kelvin instance
 	mkdir -p $(VM_CONF_DIR)
@@ -63,6 +71,8 @@ fetch-vm-data: .get-target ## Fetches necessary information from a UCS host, to 
 	scp $(TARGET):/etc/ldap.secret $(VM_CONF_DIR)/
 	scp $(TARGET):/etc/ssl/certs/ca-certificates.crt $(VM_CONF_DIR)/
 	scp $(TARGET):/etc/univention/base.conf $(VM_CONF_DIR)/
+	mkdir -p $(VM_CONF_DIR)/host-ucr
+	scp $(TARGET):'/etc/univention/base*.conf' $(VM_CONF_DIR)/host-ucr/
 	scp $(TARGET):/usr/share/ucs-school-import/configs/ucs-school-testuser-import.json $(VM_CONF_DIR)/user_import.json
 	echo "{}" > $(VM_CONF_DIR)/mapped_udm_properties.json
 	echo "LDAP_MASTER=$$(ssh $(TARGET) ucr get ldap/master)" > $(VM_CONF_DIR)/env
@@ -85,7 +95,7 @@ fetch-vm-data: .get-target ## Fetches necessary information from a UCS host, to 
 build-docker-image:  ## Builds the Kelvin docker image
 	@docker build --network host -t ucsschool-kelvin-rest-api:dev -f docker/Dockerfile .
 
-dev-server: .env-configured build-docker-image setup-provisioning-subscription ## Start local Kelvin development server
+dev-server: .env-configured .host-ucr-configured build-docker-image setup-provisioning-subscription ## Start local Kelvin development server
 	@echo "Starting development server..."
 	@echo "Access via http://127.0.0.1:8911/ucsschool/kelvin/"
 	@set -a && source $(VM_CONF_DIR)/env && set +a && \
