@@ -11,9 +11,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from ucsschool_objects import (
     And,
+    AnyRelated,
     Filter,
     KelvinStorageSession,
     LoadSpec,
+    Not,
     ObjectType,
     Operator,
     Or,
@@ -97,6 +99,7 @@ _KNOWN_SEARCH_PARAMS = frozenset(
         "expiration_date",
         "disabled",
         "ucsschool_roles",
+        "roles",
         "limit",
         "cursor",
     }
@@ -139,6 +142,11 @@ def _udm_property_filters(request: Request) -> list[QueryExpr]:
     return filters
 
 
+def _name_clauses(values: Sequence[str]) -> list[QueryExpr]:
+    names = [value for value in values if value]
+    return [_name_filter("name", names)] if names else []
+
+
 def _ucsschool_role_clauses(values: Sequence[str]) -> list[QueryExpr]:
     roles = list(dict.fromkeys(values))
     if len(roles) > _MAX_UCSSCHOOL_ROLES:
@@ -150,6 +158,26 @@ def _ucsschool_role_clauses(values: Sequence[str]) -> list[QueryExpr]:
         return [_ucsschool_role_filter(value) for value in roles]
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+
+_V1_EXCLUSIVE_ROLES = {
+    SchoolUserRole.teacher: SchoolUserRole.staff,
+    SchoolUserRole.staff: SchoolUserRole.teacher,
+}
+
+
+def _role_membership_clause(role: SchoolUserRole) -> AnyRelated:
+    return AnyRelated(Filter(field="roles.name", op=Operator.EQ, value=role.value))
+
+
+def _role_clauses(roles: Sequence[SchoolUserRole]) -> list[QueryExpr]:
+    wanted = set(roles)
+    clauses: list[QueryExpr] = [_role_membership_clause(role) for role in sorted(wanted)]
+    return clauses + [
+        Not(_role_membership_clause(other))
+        for role, other in _V1_EXCLUSIVE_ROLES.items()
+        if role in wanted and other not in wanted
+    ]
 
 
 def _build_query(
@@ -164,31 +192,34 @@ def _build_query(
     expiration_date: datetime.date | None,
     disabled: bool | None,
     ucsschool_roles: Sequence[str] | None = None,
+    roles: Sequence[SchoolUserRole] | None = None,
     extra_clauses: list[QueryExpr] | None = None,
 ) -> SearchQuery | None:
     clauses: list[QueryExpr] = list(extra_clauses or [])
-    names = [value for value in name or () if value]
-    if names:
-        clauses.append(_name_filter("name", names))
+    clauses.extend(_name_clauses(name or ()))
     clauses.extend(_ucsschool_role_clauses(ucsschool_roles or ()))
-    if school:
-        clauses.append(_str_filter("schools.name", school, case_insensitive=True))
-    if firstname:
-        clauses.append(_str_filter("firstname", firstname, case_insensitive=True))
-    if lastname:
-        clauses.append(_str_filter("lastname", lastname, case_insensitive=True))
-    if email:
-        clauses.append(_str_filter("email", email, case_insensitive=True))
-    if record_uid:
-        clauses.append(_str_filter("record_uid", record_uid))
-    if source_uid:
-        clauses.append(_str_filter("source_uid", source_uid))
-    if birthday is not None:
-        clauses.append(Filter(field="birthday", op=Operator.EQ, value=birthday))
-    if expiration_date is not None:
-        clauses.append(Filter(field="expiration_date", op=Operator.EQ, value=expiration_date))
-    if disabled is not None:
-        clauses.append(Filter(field="active", op=Operator.EQ, value=not disabled))
+    clauses.extend(_role_clauses(roles or ()))
+    clauses.extend(
+        _str_filter(field, value, case_insensitive=case_insensitive)
+        for field, value, case_insensitive in (
+            ("schools.name", school, True),
+            ("firstname", firstname, True),
+            ("lastname", lastname, True),
+            ("email", email, True),
+            ("record_uid", record_uid, False),
+            ("source_uid", source_uid, False),
+        )
+        if value
+    )
+    clauses.extend(
+        Filter(field=field, op=Operator.EQ, value=value)
+        for field, value in (
+            ("birthday", birthday),
+            ("expiration_date", expiration_date),
+            ("active", None if disabled is None else not disabled),
+        )
+        if value is not None
+    )
 
     if not clauses:
         return None
@@ -340,6 +371,21 @@ async def search(
             ),
         ),
     ] = None,
+    roles: Annotated[
+        list[SchoolUserRole] | None,
+        Query(
+            description=(
+                "List users that have each of these roles, at any of their schools. May be repeated. "
+                "`teacher` without `staff` excludes users who are also staff, and `staff` without "
+                "`teacher` excludes users who are also teachers. Version 2 accepts every "
+                "combination, unlike version 1, which accepts only a single role or `staff` with "
+                "`teacher`. A combination that no user can have, for example `student` with "
+                "`teacher`, returns an empty list. The roles are read from the user's "
+                "`ucsschool_roles` entries with the context type `school`, not from the LDAP "
+                "object classes as in version 1."
+            ),
+        ),
+    ] = None,
     logger: logging.Logger = Depends(get_logger),
     session: KelvinStorageSession = Depends(get_storage_session),
     kelvin_reader: LdapUser = Depends(get_kelvin_reader),
@@ -356,6 +402,7 @@ async def search(
         expiration_date=expiration_date,
         disabled=disabled,
         ucsschool_roles=ucsschool_roles,
+        roles=roles,
         extra_clauses=_udm_property_filters(request),
     )
     logger.debug("v2 user search query: %r", query)

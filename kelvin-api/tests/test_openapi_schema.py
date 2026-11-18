@@ -146,3 +146,14 @@ def test_v2_user_search_documents_ucsschool_roles(openapi_docs: dict[str, Any]):
     assert "`*` is a wildcard" in parameter["description"]
     assert "context type `school`" in parameter["description"]
     assert "At most 20 different values" in parameter["description"]
+
+
+def test_v2_user_search_documents_roles(openapi_docs: dict[str, Any]):
+    search = openapi_docs[URL_API_V2_PREFIX]["paths"][f"{URL_API_V2_PREFIX}/users/"]["get"]
+    parameter = next(param for param in search["parameters"] if param["name"] == "roles")
+
+    assert "`teacher` without `staff` excludes users who are also staff" in parameter["description"]
+    assert "`staff` without `teacher` excludes users who are also teachers" in parameter["description"]
+    assert "Version 2 accepts every combination" in parameter["description"]
+    assert "returns an empty list" in parameter["description"]
+    assert "`ucsschool_roles` entries with the context type `school`" in parameter["description"]

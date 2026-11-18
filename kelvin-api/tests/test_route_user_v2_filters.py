@@ -7,18 +7,20 @@ The filter tree is asserted directly; one test checks that the route passes the
 parameters on, and the results are covered by the integration tests.
 """
 
+import datetime
 from collections.abc import Iterator, Sequence
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from ucsschool_objects import And, AnyRelated, Filter, Operator, Or, SearchQuery
+from ucsschool_objects import And, AnyRelated, Filter, Not, Operator, Or, SearchQuery
 
 import ucsschool.kelvin.routers.v2.user
 from ucsschool.kelvin.config import UDMMappingConfiguration
 from ucsschool.kelvin.constants import URL_API_V2_PREFIX
 from ucsschool.kelvin.main import app
+from ucsschool.kelvin.routers.v1.role import SchoolUserRole
 from ucsschool.kelvin.routers.v2._filters import ucsschool_role_filter
 from ucsschool.kelvin.routers.v2.user import _build_query
 from ucsschool.kelvin.service.dependency import check_db_compatibility, get_storage_session
@@ -29,19 +31,24 @@ def _query(
     names: Sequence[str] | None,
     school: str | None = None,
     ucsschool_roles: Sequence[str] | None = None,
+    roles: Sequence[SchoolUserRole] | None = None,
+    birthday: datetime.date | None = None,
+    expiration_date: datetime.date | None = None,
+    disabled: bool | None = None,
 ) -> SearchQuery | None:
     return _build_query(
         school=school,
         name=names,
         ucsschool_roles=ucsschool_roles,
+        roles=roles,
         firstname=None,
         lastname=None,
         email=None,
         record_uid=None,
         source_uid=None,
-        birthday=None,
-        expiration_date=None,
-        disabled=None,
+        birthday=birthday,
+        expiration_date=expiration_date,
+        disabled=disabled,
     )
 
 
@@ -187,6 +194,35 @@ def test_ucsschool_roles_combine_with_other_parameters() -> None:
     assert Filter(field="name", op=Operator.IN_CI, value=("alice",)) in query.where.clauses
 
 
+def _role_membership_clause(role: str) -> AnyRelated:
+    return AnyRelated(Filter(field="roles.name", op=Operator.EQ, value=role))
+
+
+def _clauses(expr: object) -> set[object]:
+    return set(expr.clauses) if isinstance(expr, And) else {expr}
+
+
+@pytest.mark.parametrize(
+    "roles,required,excluded",
+    [
+        (["teacher"], {"teacher"}, {"staff"}),
+        (["staff"], {"staff"}, {"teacher"}),
+        (["teacher", "staff"], {"teacher", "staff"}, set()),
+        (["school_admin", "teacher"], {"school_admin", "teacher"}, {"staff"}),
+        (["student", "student"], {"student"}, set()),
+    ],
+)
+def test_roles_require_every_role_and_keep_teacher_and_staff_apart(
+    roles: list[str], required: set[str], excluded: set[str]
+) -> None:
+    query = _query(None, roles=[SchoolUserRole(role) for role in roles])
+
+    assert query is not None
+    assert _clauses(query.where) == {_role_membership_clause(role) for role in required} | {
+        Not(_role_membership_clause(role)) for role in excluded
+    }
+
+
 @pytest.fixture
 def users_search(monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncMock]:
     config = UDMMappingConfiguration.model_construct(user=[])
@@ -213,4 +249,37 @@ def test_search_passes_ucsschool_roles_to_the_query(users_search: AsyncMock) -> 
     assert response.status_code == 200, response.text
     assert users_search.call_args.args[0] == SearchQuery(
         where=And(clauses=(_role_at_school("teacher", "X"), _role_at_school("staff", "X")))
+    )
+
+
+def test_search_passes_roles_to_the_query(users_search: AsyncMock) -> None:
+    response = TestClient(app).get(f"{URL_API_V2_PREFIX}/users/", params={"roles": "teacher"})
+
+    assert response.status_code == 200, response.text
+    assert users_search.call_args.args[0] == SearchQuery(
+        where=And(clauses=(_role_membership_clause("teacher"), Not(_role_membership_clause("staff"))))
+    )
+
+
+def test_search_rejects_unknown_roles(users_search: AsyncMock) -> None:
+    response = TestClient(app).get(f"{URL_API_V2_PREFIX}/users/", params={"roles": "janitor"})
+
+    assert response.status_code == 422, response.text
+    users_search.assert_not_called()
+
+
+def test_birthday_and_expiration_date_match_exactly() -> None:
+    birthday, expiration_date = datetime.date(2010, 5, 1), datetime.date(2030, 7, 31)
+    assert _query(None, birthday=birthday) == SearchQuery(
+        where=Filter(field="birthday", op=Operator.EQ, value=birthday)
+    )
+    assert _query(None, expiration_date=expiration_date) == SearchQuery(
+        where=Filter(field="expiration_date", op=Operator.EQ, value=expiration_date)
+    )
+
+
+@pytest.mark.parametrize(("disabled", "active"), [(True, False), (False, True)])
+def test_disabled_filters_on_active(disabled: bool, active: bool) -> None:
+    assert _query(None, disabled=disabled) == SearchQuery(
+        where=Filter(field="active", op=Operator.EQ, value=active)
     )

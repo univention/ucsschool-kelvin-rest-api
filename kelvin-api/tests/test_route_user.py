@@ -386,6 +386,32 @@ def _cursor_of(page_url: str) -> str:
     return parse_qs(urlsplit(page_url).query)["cursor"][0]
 
 
+def _names_of_all_pages(
+    get: Callable[..., requests.Response],
+    url: str,
+    headers: dict[str, str],
+    params: list[tuple[str, str | int]],
+) -> list[str]:
+    """
+    Follow the ``next`` links of a paged search and collect the names of every page.
+
+    Fails when a ``next`` link repeats a cursor, which would otherwise loop forever.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    cursor: list[tuple[str, str | int]] = []
+    while True:
+        response = get(requests.get, url, headers=headers, params=[*params, *cursor])
+        assert response.status_code == 200, (response.reason, response.content)
+        names += [data["name"] for data in cast("list[dict[str, str]]", response.json())]
+        if "next" not in response.links:
+            return names
+        next_cursor = _cursor_of(response.links["next"]["url"])
+        assert next_cursor not in seen, (next_cursor, names)
+        seen.add(next_cursor)
+        cursor = [("cursor", next_cursor)]
+
+
 @pytest.mark.asyncio
 async def test_search_pages(
     auth_header: dict[str, str],
@@ -442,6 +468,72 @@ async def test_search_pages(
             assert [name for page in reversed(pages_back) for name in page.names] == paged
             assert all(len(page.names) == limit for page in pages_back[:-1])
             assert set(pages_back[-1].links) == {"first", "next", "last"}
+
+    await retry_until_replicated(_check)
+
+
+@pytest.mark.asyncio
+async def test_search_roles_at_any_school_combined_and_paged(
+    auth_header: dict[str, str],
+    retry_http_502: Callable[..., requests.Response],
+    retry_until_replicated: Callable[[Callable[[], object]], Awaitable[None]],
+    url_fragment: str,
+    new_import_user: Callable[..., Awaitable[ImportUser]],
+    create_ou_using_python: Callable[..., Awaitable[str]],
+    import_config: object,
+    api_version: str,
+) -> None:
+    """``roles`` matches roles at any school, combines with other filters, and pages."""
+    if api_version != "v2":
+        pytest.skip("v1 rejects these combinations of roles.")
+    school_x = await create_ou_using_python(cache=False)
+    school_y = await create_ou_using_python(cache=False)
+    admin_elsewhere = await new_import_user(
+        school_x,
+        "teacher",
+        schools=[school_x, school_y],
+        ucsschool_roles=[f"school_admin:school:{school_y}"],
+    )
+    teacher = await new_import_user(school_x, "teacher")
+    staff_admin_elsewhere = await new_import_user(
+        school_x,
+        "teacher_and_staff",
+        schools=[school_x, school_y],
+        ucsschool_roles=[f"school_admin:school:{school_y}"],
+    )
+
+    def _names(params: list[tuple[str, str]]) -> set[str]:
+        response = retry_http_502(
+            requests.get, f"{url_fragment}/users/", headers=auth_header, params=params
+        )
+        assert response.status_code == 200, (response.reason, response.content)
+        return {data["name"] for data in cast("list[dict[str, str]]", response.json())}
+
+    at_x = [("school", school_x)]
+
+    # v2 is replicated asynchronously: retry until the cache caught up.
+    async def _check() -> None:
+        assert _names([*at_x, ("roles", "school_admin")]) == {
+            admin_elsewhere.name,
+            staff_admin_elsewhere.name,
+        }
+        assert _names([*at_x, ("roles", "teacher"), ("roles", "school_admin")]) == {admin_elsewhere.name}
+        assert _names(
+            [
+                ("roles", "teacher"),
+                ("ucsschool_roles", f"school_admin:school:{school_y}"),
+                ("name", admin_elsewhere.name),
+                ("name", teacher.name),
+                ("name", staff_admin_elsewhere.name),
+            ]
+        ) == {admin_elsewhere.name}
+        paged = _names_of_all_pages(
+            retry_http_502,
+            f"{url_fragment}/users/",
+            auth_header,
+            [*at_x, ("roles", "teacher"), ("limit", 1)],
+        )
+        assert sorted(paged) == sorted([admin_elsewhere.name, teacher.name])
 
     await retry_until_replicated(_check)
 
@@ -555,20 +647,7 @@ async def test_search_ucsschool_roles(
             assert set(_found(params)) == expected, params
         if api_version == "v2":
             params = [("school", school_x), *_roles(f"*:school:{school_x}"), ("limit", 2)]
-            paged: list[str] = []
-            cursor: list[tuple[str, str | int]] = []
-            while True:
-                response = retry_http_502(
-                    requests.get,
-                    f"{url_fragment}/users/",
-                    headers=auth_header,
-                    params=[*params, *cursor],
-                )
-                assert response.status_code == 200, (response.reason, response.content)
-                paged += [data["name"] for data in response.json()]
-                if "next" not in response.links:
-                    break
-                cursor = [("cursor", _cursor_of(response.links["next"]["url"]))]
+            paged = _names_of_all_pages(retry_http_502, f"{url_fragment}/users/", auth_header, params)
             assert sorted(paged) == sorted(everyone)
 
     await retry_until_replicated(_check)
@@ -637,6 +716,9 @@ async def test_search_filter(  # noqa: C901
     if filter_param == "disabled" and create_kwargs["disabled"]:
         # search does not work for disabled users with an expiry date, bug 55633
         create_kwargs["expiration_date"] = None
+    if filter_param == "roles":
+        # Created before `user`: once v2 lists `user`, it has replicated this one too.
+        excluded_user = await new_import_user(ou_name, "staff" if role == "student" else "student")
     user: ImportUser = await new_import_user(ou_name, role, **create_kwargs)
     assert ou_name == user.school
     assert user.role_string == role
@@ -678,6 +760,8 @@ async def test_search_filter(  # noqa: C901
         if filter_param not in ("disabled", "roles", "school"):
             assert len(api_users) == 1
         assert user.name in api_users
+        if filter_param == "roles":
+            assert excluded_user.name not in api_users
         api_user = api_users[user.name]
         async with UDM(**udm_kwargs) as udm:
             await compare_lib_api_user(user, api_user, udm, url_fragment)

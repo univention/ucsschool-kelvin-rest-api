@@ -70,7 +70,20 @@ so a search for them, for example ``teacher:exam:DEMOSCHOOL``, is rejected with 
 Use the v1 endpoint for these searches.
 Users stored before version 5.0.0 keep them as entries with the context type ``school`` until their next change,
 so a search for ``myrole:school:DEMOSCHOOL`` also finds users that only have ``myrole:mycontext:DEMOSCHOOL``.
+The ``roles`` parameter matches the roles of these entries as well,
+for example ``staff`` for ``staff:mycontext:DEMOSCHOOL``.
 To correct all users at once, synchronize all objects again as described in :ref:`configuration-provisioning-resync`.
+
+
+``/v2/users/`` searches by ``roles`` read the ``ucsschool_roles`` entries
+-------------------------------------------------------------------------
+Unlike the v1 endpoint,
+the ``roles`` parameter of the ``/v2/users/`` endpoint reads the roles
+from the user's ``ucsschool_roles`` entries with the context type ``school``
+instead of the LDAP object classes.
+Users whose roles and object classes contradict each other
+can therefore appear in different results of the two endpoints,
+see :ref:`searching by role <users-search-roles>`.
 
 
 Kelvin connector log level cannot be adjusted

@@ -8,6 +8,26 @@
 Changelog
 =========
 
+v5.1.0 (TBD)
+------------
+.. important::
+
+   Kelvin instances before version 5.1.0 ignore the ``roles`` parameter of the version 2 user search
+   and answer with all users, without an error.
+   Upgrade all Kelvin instances in the domain before clients use the ``roles`` parameter.
+
+* Fixed (version 2 API only): The user search ignored the ``roles`` parameter and returned all users.
+  The parameter can be repeated,
+  and a user matches when they have each given role, at any of their schools.
+  ``teacher`` without ``staff`` excludes the users who are also staff,
+  and ``staff`` without ``teacher`` excludes the users who are also teachers,
+  so the combinations that the version 1 API accepts return the same users,
+  unless a user's ``ucsschool_roles`` entries contradict their LDAP object classes,
+  see :ref:`searching by role <users-search-roles>`.
+  The version 2 API also accepts every other combination
+  and returns an empty list for a combination that no user can have.
+  An unknown role is rejected with the status code ``422``.
+
 v5.0.0 (2026-11-12)
 -------------------
 .. important::
