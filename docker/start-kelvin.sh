@@ -36,11 +36,17 @@ if [[ -z "${UCSSCHOOL_KELVIN_DB_URI}" ]]; then
     done
 fi
 
-if [[ "$SKIP_UCSSCHOOL_KELVIN_DB_MIGRATION" != "true" ]]; then
-    echo "Migration log:" >&2
-    alembic --config pyproject.toml upgrade head
-    echo "... migration done" >&2
-fi
+read -r skip_migration <<< "${SKIP_UCSSCHOOL_KELVIN_DB_MIGRATION-false}"
+case "${skip_migration,,}" in
+    false | no | 0 | off)
+        echo "Migration log:" >&2
+        alembic --config pyproject.toml upgrade head
+        echo "... migration done" >&2
+        ;;
+    *)
+        echo "WARNING: Skipped the Kelvin DB migration, because SKIP_UCSSCHOOL_KELVIN_DB_MIGRATION is '$SKIP_UCSSCHOOL_KELVIN_DB_MIGRATION'." >&2
+        ;;
+esac
 
 NUM_WORKERS="${NUM_WORKERS:-$(ucr get ucsschool/kelvin/processes)}"
 

@@ -305,7 +305,10 @@ Apply migrations at startup
 The container entry point runs ``alembic --config pyproject.toml upgrade head``
 before starting Gunicorn/Uvicorn (``docker/start-kelvin.sh``).
 It first waits for the DB URI file to appear.
-Migration can be disabled with ``SKIP_UCSSCHOOL_KELVIN_DB_MIGRATION=true``.
+Setting ``SKIP_UCSSCHOOL_KELVIN_DB_MIGRATION`` skips the migration,
+even to an empty value, unless the value is ``false``, ``no``, ``0`` or ``off``
+(ignoring case and surrounding spaces).
+The skip logs a warning.
 
 Because all Kelvin instances in a domain share one database, ``env.py`` wraps
 migrations in a **PostgreSQL advisory lock** (polling ``pg_try_advisory_lock``

@@ -47,6 +47,9 @@ and values of these variables that are set inside the container with ``ucr set``
   See :ref:`upgrade-to-6` (:uv:bug:`52934`).
 * Added: The environment variable ``SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC=true`` starts the Docker container without synchronizing the UCR variables of the host,
   for example while the synchronization fails. See :ref:`configuration-host-ucr` (:uv:bug:`52934`).
+* Improved: Setting the environment variable ``SKIP_UCSSCHOOL_KELVIN_DB_MIGRATION`` skips the migration of the Kelvin DB at the start of the Docker container,
+  even to an empty value, unless the value is ``false``, ``no``, ``0`` or ``off``, ignoring case, and the log warns about the skip.
+  Before, only the value ``true`` skipped the migration (:uv:bug:`52934`).
 * Changed: An empty value of the UCR variable ``ucsschool/validation/logging/enabled`` disables the validation logging,
   as any other value that isn't true does.
   Before, an empty value enabled it (:uv:bug:`52934`).
