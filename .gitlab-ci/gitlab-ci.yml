@@ -382,8 +382,11 @@ test kelvin-api:
   rules:
     - changes:
         - kelvin-api/**/*
-        # test_host_ucr.py checks the synced UCR variables in the preinst.
+        # test_host_ucr.py checks the synced UCR variables in the preinst
+        # and the host UCR mounts of the compose files.
         - appcenter/preinst
+        - appcenter/compose.jinja
+        - dev/docker-compose.yaml
   needs:
     - job: build_docker_image_kelvin
   image:
