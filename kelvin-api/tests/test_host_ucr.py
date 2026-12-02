@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import logging
+import re
 import subprocess
 from pathlib import Path
 from typing import IO
@@ -9,7 +10,12 @@ from typing import IO
 import pytest
 
 from ucsschool.kelvin import host_ucr
-from ucsschool.kelvin.host_ucr import HostConfigRegistry, HostUcrError
+from ucsschool.kelvin.host_ucr import (
+    HOST_UCR_DIR,
+    HOST_UCR_SOURCE_DIR,
+    HostConfigRegistry,
+    HostUcrError,
+)
 from univention.config_registry.backend import ConfigRegistry
 
 BASE_FILES = (
@@ -429,3 +435,18 @@ def test_preinst_checks_the_synced_variables() -> None:
     prefixes, keys = result.stdout.splitlines()
     assert tuple(prefixes.split()) == host_ucr.SYNCED_PREFIXES
     assert frozenset(keys.split()) == host_ucr.SYNCED_KEYS
+
+
+@pytest.mark.parametrize(
+    "compose,source_dir",
+    [
+        ("appcenter/compose.jinja", HOST_UCR_SOURCE_DIR),
+        ("dev/docker-compose.yaml", "./_vm_config/host-ucr"),
+    ],
+)
+def test_compose_mounts_the_host_ucr_files_read_only(compose: str, source_dir: str) -> None:
+    text = repo_file(compose).read_text()
+    mounts = re.findall(rf"^\s*- (\S+:{HOST_UCR_DIR}/\S*)$", text, re.MULTILINE)
+    assert sorted(mounts) == sorted(
+        f"{source_dir}/{name}:{HOST_UCR_DIR}/{name}:ro" for name in ConfigRegistry.BASES.values()
+    )
