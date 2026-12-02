@@ -24,13 +24,16 @@ error() {
  status=1
 }
 
+# Overridable for appcenter/tests/restore_data_after_setup.bats.
+backup_dir="${KELVIN_UCR_BACKUP_DIR:-/var/lib/univention-appcenter/apps/ucsschool-kelvin-rest-api/data/backup}"
+gunicorn_pid="${KELVIN_GUNICORN_PID:-1}"
+
 # restore ucr values from previous app version
-bak_files="/var/lib/univention-appcenter/apps/ucsschool-kelvin-rest-api/data/backup/base*.conf"
-for bak_files in $bak_files
+for bak_file in "$backup_dir"/base*.conf
 do
- filename=$(basename "$bak_files")
- if [ -f "$bak_files" ] && ! flock "/etc/univention/$filename.lock" mv -v "$bak_files" "/etc/univention/$filename"; then
-  error "Restoring $filename of the previous container failed, so its values, for example those set with 'ucr set --force', aren't in effect. The backup is $bak_files."
+ filename=$(basename "$bak_file")
+ if [ -f "$bak_file" ] && ! flock "/etc/univention/$filename.lock" mv -v "$bak_file" "/etc/univention/$filename"; then
+  error "Restoring $filename of the previous container failed, so its values, for example those set with 'ucr set --force', aren't in effect. The backup is $bak_file."
  fi
 done
 
@@ -41,7 +44,7 @@ if ! kelvin-sync-host-ucr; then
 fi
 # Workers load UCR on start and gunicorn runs without --preload. If gunicorn
 # isn't running yet, it starts later with the synced values.
-if tr '\0' ' ' < /proc/1/cmdline | grep -q gunicorn; then
- kill -HUP 1
+if tr '\0' ' ' < "/proc/$gunicorn_pid/cmdline" | grep -q gunicorn; then
+ kill -HUP "$gunicorn_pid"
 fi
 exit "$status"
