@@ -3,17 +3,40 @@
 # SPDX-FileCopyrightText: 2020-2026 Univention GmbH
 # SPDX-License-Identifier: AGPL-3.0-only
 
+errorfile=""
+while [ $# -gt 0 ]; do
+ case "$1" in
+  "--error-file")
+   shift
+   errorfile="$1"
+   ;;
+ esac
+ shift
+done
+
+status=0
+# App Center ignores the exit status and only shows the error file.
+error() {
+ echo "ERROR: $1" >&2
+ if [ -n "$errorfile" ]; then
+  echo "$1" >> "$errorfile"
+ fi
+ status=1
+}
+
 # restore ucr values from previous app version
 bak_files="/var/lib/univention-appcenter/apps/ucsschool-kelvin-rest-api/data/backup/base*.conf"
 for bak_files in $bak_files
 do
  filename=$(basename "$bak_files")
- [ ! -f "$bak_files" ] || flock "/etc/univention/$filename.lock" mv -v "$bak_files" "/etc/univention/$filename"
+ if [ -f "$bak_files" ] && ! flock "/etc/univention/$filename.lock" mv -v "$bak_files" "/etc/univention/$filename"; then
+  error "Restoring $filename of the previous container failed, so its values, for example those set with 'ucr set --force', aren't in effect. The backup is $bak_files."
+ fi
 done
 
 # The restored files hold the host UCR variables of the old container.
 if ! kelvin-sync-host-ucr; then
- echo "ERROR: Syncing the host UCR variables into the container failed, see the messages above." >&2
+ error "Syncing the host UCR variables into the container failed, see the output of kelvin-sync-host-ucr in /var/log/univention/appcenter.log."
  exit 1
 fi
 # Workers load UCR on start and gunicorn runs without --preload. If gunicorn
@@ -21,3 +44,4 @@ fi
 if tr '\0' ' ' < /proc/1/cmdline | grep -q gunicorn; then
  kill -HUP 1
 fi
+exit "$status"
