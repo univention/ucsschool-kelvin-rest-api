@@ -18,7 +18,7 @@ FROM base AS builder
 
 ENV UV_SYSTEM_PYTHON=1
 ENV UV_PROJECT_ENVIRONMENT="/venv"
-ENV UV_VERSION=0.8.0
+ENV UV_VERSION=0.10.10
 ENV PIPX_BIN_DIR="/usr/local/bin"
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
