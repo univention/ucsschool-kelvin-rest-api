@@ -57,8 +57,8 @@ def synced_keys() -> list[str]:
 
 def wait_until_healthy() -> None:
     deadline = time.monotonic() + 300
-    while app_shell("python3", "-c", HEALTH_CHECK, check=False).returncode != 0:
-        assert time.monotonic() < deadline, "Kelvin did not become healthy."
+    while (result := app_shell("python3", "-c", HEALTH_CHECK, check=False)).returncode != 0:
+        assert time.monotonic() < deadline, f"Kelvin did not become healthy: {result.stdout}"
         time.sleep(2)
 
 
