@@ -59,6 +59,13 @@ Thanks to Compose ``--watch``, changes to the source code are synchronized into
 the running container automatically and take effect immediately; changes to
 ``pyproject.toml``, ``uv.lock`` or the ``Dockerfile`` trigger a rebuild.
 
+On every start, the container synchronizes the UCR variables of the host
+from ``dev/_vm_config/host-ucr/`` (``kelvin-sync-host-ucr``).
+Setting ``SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC`` skips the synchronization,
+even to an empty value, unless the value is ``false``, ``no``, ``0`` or ``off``
+(ignoring case and surrounding spaces).
+The skip logs a warning.
+
 The dev stack starts three services:
 
 ``postgres``

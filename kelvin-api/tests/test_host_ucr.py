@@ -53,6 +53,11 @@ def no_custom_baseconf(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_skip_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(host_ucr.SKIP_SYNC_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def host_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     directory = tmp_path / "host"
     directory.mkdir()
@@ -396,19 +401,41 @@ def test_main_fails_on_unlockable_container_registry(
 
 
 @pytest.mark.usefixtures("patched_main")
-def test_main_skips_sync_when_requested(
+@pytest.mark.parametrize("value", ["true", "True", "yes", "1", "on", "ture", "", "  "])
+def test_main_skips_sync_unless_env_says_false(
     host_dir: Path,
-    container_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    value: str,
 ) -> None:
-    monkeypatch.setenv("SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC", "true")
+    monkeypatch.setenv("SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC", value)
     write_host_base(host_dir, {"ucsschool/import/a": "1"})
     assert host_ucr.main([]) == 0
     assert container_values() == {}
     assert caplog.messages == [
-        "Skipped syncing the host UCR variables, because SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC is 'true'."
+        "Skipped syncing the host UCR variables, because SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC"
+        f" is {value!r}."
     ]
+
+
+@pytest.mark.usefixtures("patched_main")
+@pytest.mark.parametrize("value", ["false", "FALSE", "no", "0", " Off "])
+def test_main_syncs_when_env_says_false(
+    host_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    monkeypatch.setenv("SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC", value)
+    write_host_base(host_dir, {"ucsschool/import/a": "1"})
+    assert host_ucr.main([]) == 0
+    assert container_values() == {"ucsschool/import/a": "1"}
+    assert not any(message.startswith("Skipped") for message in caplog.messages)
+
+
+@pytest.mark.usefixtures("patched_main")
+def test_main_syncs_when_env_is_unset(host_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    write_host_base(host_dir, {"ucsschool/import/a": "1"})
+    assert host_ucr.main([]) == 0
+    assert container_values() == {"ucsschool/import/a": "1"}
+    assert not any(message.startswith("Skipped") for message in caplog.messages)
 
 
 def repo_file(relative: str) -> Path:

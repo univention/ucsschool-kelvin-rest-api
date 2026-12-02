@@ -11,6 +11,7 @@ from univention.config_registry.backend import ConfigRegistry, ReadOnlyConfigReg
 HOST_UCR_DIR = "/host-ucr"
 HOST_UCR_SOURCE_DIR = "/etc/univention"
 SKIP_SYNC_ENV = "SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC"
+SYNC_ENV_VALUES = frozenset({"false", "no", "0", "off"})
 
 SYNCED_PREFIXES = (
     "groups/default/",
@@ -141,10 +142,20 @@ def sync(host: ReadOnlyConfigRegistry, container: ConfigRegistry) -> dict[str, s
     return changes
 
 
+def skip_reason() -> str | None:
+    value = os.environ.get(SKIP_SYNC_ENV)
+    if value is not None and value.strip().lower() not in SYNC_ENV_VALUES:
+        return f"{SKIP_SYNC_ENV} is {value!r}"
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Sync the Kelvin-relevant UCR variables of the Docker host into the container.",
-        epilog=f"Set {SKIP_SYNC_ENV}=true to skip the sync, for example to start Kelvin while it fails.",
+        epilog=(
+            f"The sync is skipped if {SKIP_SYNC_ENV} is set to anything but false, no, 0 or off"
+            " (ignoring case), an empty value included."
+        ),
     )
     parser.add_argument(
         "--list",
@@ -154,8 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     list_keys = parser.parse_args(argv).list_keys
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    if not list_keys and os.environ.get(SKIP_SYNC_ENV) == "true":
-        logger.warning("Skipped syncing the host UCR variables, because %s is 'true'.", SKIP_SYNC_ENV)
+    if not list_keys and (reason := skip_reason()):
+        logger.warning("Skipped syncing the host UCR variables, because %s.", reason)
         return 0
     try:
         host = HostConfigRegistry()
