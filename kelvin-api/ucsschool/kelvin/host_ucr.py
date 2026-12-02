@@ -81,14 +81,29 @@ def diff(host: Mapping[str, str], container: Mapping[str, str]) -> dict[str, str
     }
 
 
+def load(registry: ReadOnlyConfigRegistry, side: str, directory: str, fix: str = "") -> None:
+    """Load the layers one by one, so that a decode error names its file in `directory`."""
+    for layer in registry._registry.values():
+        try:
+            layer.load()
+        except UnicodeDecodeError as exc:
+            path = os.path.join(directory, os.path.basename(layer.file))
+            raise HostUcrError(f"{side} UCR file {path} isn't valid UTF-8: {exc}.{fix}") from exc
+    registry.load()
+
+
 def load_host(host: ReadOnlyConfigRegistry) -> None:
-    try:
-        host.load()
-    except UnicodeDecodeError as exc:
-        raise HostUcrError(f"Host UCR files in {host.PREFIX} aren't valid UTF-8: {exc}") from exc
+    load(
+        host,
+        "Host",
+        HOST_UCR_SOURCE_DIR,
+        " On the host, replace the invalid bytes in that file and restart the app.",
+    )
     if not host.get("ldap/base"):
         raise HostUcrError(
-            f"Host UCR files in {host.PREFIX} are unreadable or truncated: 'ldap/base' is not set"
+            f"Host UCR file {HOST_UCR_SOURCE_DIR}/base.conf is unreadable or truncated:"
+            " 'ldap/base' is not set. On the host, check that the file is complete, restore it"
+            " from base.conf.bak if necessary, and restart the app."
         )
 
 
@@ -110,7 +125,7 @@ def sync(host: ReadOnlyConfigRegistry, container: ConfigRegistry) -> dict[str, s
     load_host(host)
     container.lock()
     try:
-        container.load()
+        load(container, "Container", container.PREFIX)
         changes = diff(host, container._layer)
         updates = container.update(changes)
         if updates:
@@ -147,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         container = ConfigRegistry()
         if list_keys:
             load_host(host)
-            container.load()
+            load(container, "Container", container.PREFIX)
             print("\n".join(synced_keys(host, container)))
         else:
             sync(host, container)

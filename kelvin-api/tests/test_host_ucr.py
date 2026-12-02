@@ -34,6 +34,13 @@ def write_host_base(directory: Path, values: dict[str, str]) -> None:
     write_layer(directory, "base.conf", {"ldap/base": "dc=test", **values})
 
 
+TRUNCATED_HOST_BASE_ERROR = (
+    "Syncing the host UCR variables failed: Host UCR file /etc/univention/base.conf is unreadable"
+    " or truncated: 'ldap/base' is not set. On the host, check that the file is complete, restore it"
+    " from base.conf.bak if necessary, and restart the app."
+)
+
+
 @pytest.fixture(autouse=True)
 def no_custom_baseconf(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("UNIVENTION_BASECONF", raising=False)
@@ -275,10 +282,18 @@ def test_main_list_fails_on_truncated_host_base(
     (host_dir / "base.conf").write_text("ldap/base: dc=test\n")
     assert host_ucr.main(["--list"]) == 1
     assert capsys.readouterr().out == ""
-    assert caplog.messages == [
-        f"Syncing the host UCR variables failed: Host UCR files in {host_dir} are unreadable or"
-        " truncated: 'ldap/base' is not set"
-    ]
+    assert caplog.messages == [TRUNCATED_HOST_BASE_ERROR]
+
+
+def assert_non_utf8_host_file_error(messages: list[str], name: str) -> None:
+    assert len(messages) == 1
+    assert messages[0].startswith(
+        f"Syncing the host UCR variables failed: Host UCR file /etc/univention/{name} isn't valid"
+        " UTF-8: 'utf-8' codec can't decode byte 0xff"
+    )
+    assert messages[0].endswith(
+        ". On the host, replace the invalid bytes in that file and restart the app."
+    )
 
 
 @pytest.mark.usefixtures("patched_main")
@@ -287,9 +302,7 @@ def test_main_list_fails_on_non_utf8_host_file(host_dir: Path, caplog: pytest.Lo
         b"# univention_ base.conf\n\nldap/base: dc=test\nfoo/bar: \xff\n"
     )
     assert host_ucr.main(["--list"]) == 1
-    assert caplog.messages[0].startswith(
-        f"Syncing the host UCR variables failed: Host UCR files in {host_dir} aren't valid UTF-8: "
-    )
+    assert_non_utf8_host_file_error(caplog.messages, "base.conf")
 
 
 @pytest.mark.usefixtures("patched_main")
@@ -312,15 +325,15 @@ def test_main_fails_on_truncated_host_base(
     (host_dir / "base.conf").write_text("ldap/base: dc=test\n")
     assert host_ucr.main([]) == 1
     assert container_values() == {"ucsschool/import/a": "1"}
-    assert caplog.messages == [
-        f"Syncing the host UCR variables failed: Host UCR files in {host_dir} are unreadable or"
-        " truncated: 'ldap/base' is not set"
-    ]
+    assert caplog.messages == [TRUNCATED_HOST_BASE_ERROR]
 
 
 @pytest.mark.usefixtures("patched_main")
 def test_main_fails_on_unreadable_host_base(
-    host_dir: Path, container_dir: Path, monkeypatch: pytest.MonkeyPatch
+    host_dir: Path,
+    container_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     write_layer(container_dir, "base.conf", {"ucsschool/import/a": "1"})
     unreadable = str(host_dir / "base.conf")
@@ -333,22 +346,47 @@ def test_main_fails_on_unreadable_host_base(
     monkeypatch.setattr("univention.config_registry.backend.open", deny, raising=False)
     assert host_ucr.main([]) == 1
     assert container_values() == {"ucsschool/import/a": "1"}
+    assert caplog.messages == [TRUNCATED_HOST_BASE_ERROR]
 
 
 @pytest.mark.usefixtures("patched_main")
+@pytest.mark.parametrize("name", BASE_FILES)
 def test_main_fails_on_non_utf8_host_file(
-    host_dir: Path, container_dir: Path, caplog: pytest.LogCaptureFixture
+    host_dir: Path, container_dir: Path, caplog: pytest.LogCaptureFixture, name: str
 ) -> None:
     write_layer(container_dir, "base.conf", {"ucsschool/import/a": "1"})
-    (host_dir / "base.conf").write_bytes(
-        b"# univention_ base.conf\n\nldap/base: dc=test\nfoo/bar: \xff\n"
-    )
+    (host_dir / name).write_bytes(b"# univention_ base\n\nfoo/bar: \xff\n")
     assert host_ucr.main([]) == 1
     assert container_values() == {"ucsschool/import/a": "1"}
+    assert_non_utf8_host_file_error(caplog.messages, name)
+
+
+@pytest.mark.usefixtures("patched_main")
+@pytest.mark.parametrize("argv", [[], ["--list"]])
+def test_main_fails_on_non_utf8_container_file(
+    container_dir: Path, caplog: pytest.LogCaptureFixture, argv: list[str]
+) -> None:
+    content = b"# univention_ base.conf\n\nucsschool/import/a: \xff\n"
+    (container_dir / "base.conf").write_bytes(content)
+    assert host_ucr.main(argv) == 1
+    assert (container_dir / "base.conf").read_bytes() == content
     assert len(caplog.messages) == 1
     assert caplog.messages[0].startswith(
-        f"Syncing the host UCR variables failed: Host UCR files in {host_dir} aren't valid UTF-8: "
+        f"Syncing the host UCR variables failed: Container UCR file {container_dir / 'base.conf'}"
+        " isn't valid UTF-8: "
     )
+
+
+@pytest.mark.usefixtures("patched_main")
+def test_main_fails_on_unlockable_container_registry(
+    container_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    lock = container_dir / "base.conf.lock"
+    lock.mkdir()
+    assert host_ucr.main([]) == 1
+    assert caplog.messages == [
+        f"Syncing the host UCR variables failed: [Errno 21] Is a directory: '{lock}'"
+    ]
 
 
 @pytest.mark.usefixtures("patched_main")
