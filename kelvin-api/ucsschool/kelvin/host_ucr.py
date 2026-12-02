@@ -32,6 +32,12 @@ SYNCED_KEYS = frozenset(
     }
 )
 
+UNSET_OPTIONS = {
+    ConfigRegistry.LDAP: "--ldap-policy",
+    ConfigRegistry.SCHEDULE: "--schedule",
+    ConfigRegistry.FORCED: "--force",
+}
+
 logger = logging.getLogger(__name__)
 
 
@@ -86,26 +92,37 @@ def load_host(host: ReadOnlyConfigRegistry) -> None:
         )
 
 
+def format_value(value: str | None) -> str:
+    return "(unset)" if value is None else repr(value)
+
+
+def warn_shadowed(key: str, host_value: str | None, scope: int, value: str) -> None:
+    layer = ConfigRegistry.BASES.get(scope, "$UNIVENTION_BASECONF")
+    message = "%s: the host value %s doesn't take effect, because the container's %s holds %r."
+    args = [key, format_value(host_value), layer, value]
+    if scope in UNSET_OPTIONS:
+        message += " To use the host value, run 'ucr unset %s %s' in the container and restart the app."
+        args += [UNSET_OPTIONS[scope], key]
+    logger.warning(message, *args)
+
+
 def sync(host: ReadOnlyConfigRegistry, container: ConfigRegistry) -> dict[str, str | None]:
     load_host(host)
     container.lock()
     try:
         container.load()
-        changes = diff(host, container)
-        if changes:
-            container.update(changes)
+        changes = diff(host, container._layer)
+        updates = container.update(changes)
+        if updates:
             container.save()
     finally:
         container.unlock()
-    for key, value in changes.items():
-        logger.info("%s: %s", key, "unset" if value is None else repr(value))
-        if container.get(key) != value:
-            logger.warning(
-                "%s: container value %r is shadowed by a container UCR layer other than 'normal'",
-                key,
-                container.get(key),
-            )
+    for key, (old_value, new_value) in updates.items():
+        logger.info("%s: %s -> %s", key, format_value(old_value), format_value(new_value))
     logger.info("Synced %d UCR variable(s) from the host.", len(changes))
+    effective = dict(container.items(getscope=True))
+    for key, host_value in diff(host, container).items():
+        warn_shadowed(key, host_value, *effective[key])
     return changes
 
 

@@ -173,31 +173,72 @@ def test_sync(host_dir: Path, container_dir: Path, caplog: pytest.LogCaptureFixt
         "ldap/hostdn": "container",
         "ucsschool/kelvin/processes": "4",
     }
-    assert "ucsschool/import/gone: unset" in caplog.messages
-    assert "ucsschool/import/a: 'new'" in caplog.messages
-    assert "Synced 3 UCR variable(s) from the host." in caplog.messages
-    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert caplog.messages == [
+        "ucsschool/import/a: 'old' -> 'new'",
+        "ucsschool/import/gone: 'x' -> (unset)",
+        "ucsschool/singlemaster: (unset) -> 'false'",
+        "Synced 3 UCR variable(s) from the host.",
+    ]
 
 
-def test_sync_is_idempotent(host_dir: Path, container_dir: Path) -> None:
-    write_host_base(host_dir, {"ucsschool/import/a": "1"})
-    host = HostConfigRegistry()
-    container = ContainerConfigRegistry()
-    assert host_ucr.sync(host, container) == {"ucsschool/import/a": "1"}
-    mtime = (container_dir / "base.conf").stat().st_mtime_ns
-    assert host_ucr.sync(host, container) == {}
-    assert (container_dir / "base.conf").stat().st_mtime_ns == mtime
-
-
-def test_sync_warns_about_shadowing_container_layer(
+def test_sync_is_idempotent_with_shadowed_keys(
     host_dir: Path, container_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    write_host_base(host_dir, {"ucsschool/import/a": "1", "ucsschool/import/forced": "host"})
+    write_layer(container_dir, "base-forced.conf", {"ucsschool/import/forced": "forced"})
+    write_layer(container_dir, "base-defaults.conf", {"ucsschool/import/default": "default"})
+    host = HostConfigRegistry()
+    container = ContainerConfigRegistry()
+    assert host_ucr.sync(host, container) == {
+        "ucsschool/import/a": "1",
+        "ucsschool/import/forced": "host",
+    }
+    base_conf = (container_dir / "base.conf").stat()
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger=host_ucr.__name__)
+    assert host_ucr.sync(host, container) == {}
+    stat = (container_dir / "base.conf").stat()
+    assert (stat.st_ino, stat.st_mtime_ns) == (base_conf.st_ino, base_conf.st_mtime_ns)
+    assert "Synced 0 UCR variable(s) from the host." in caplog.messages
+    assert [r.getMessage().split(":")[0] for r in caplog.records if r.levelno == logging.WARNING] == [
+        "ucsschool/import/default",
+        "ucsschool/import/forced",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("layer", "option"),
+    [
+        ("base-forced.conf", "--force"),
+        ("base-ldap.conf", "--ldap-policy"),
+        ("base-schedule.conf", "--schedule"),
+    ],
+)
+def test_sync_warns_about_shadowing_container_layer(
+    host_dir: Path,
+    container_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    layer: str,
+    option: str,
+) -> None:
     write_host_base(host_dir, {"ucsschool/import/a": "host"})
-    write_layer(container_dir, "base-forced.conf", {"ucsschool/import/a": "forced"})
+    write_layer(container_dir, layer, {"ucsschool/import/a": "shadow"})
     host_ucr.sync(HostConfigRegistry(), ContainerConfigRegistry())
     assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
-        "ucsschool/import/a: container value 'forced' is shadowed by a container UCR layer other"
-        " than 'normal'"
+        "ucsschool/import/a: the host value 'host' doesn't take effect, because the container's"
+        f" {layer} holds 'shadow'. To use the host value, run 'ucr unset {option}"
+        " ucsschool/import/a' in the container and restart the app."
+    ]
+
+
+def test_sync_warns_about_container_default(
+    host_dir: Path, container_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_layer(container_dir, "base-defaults.conf", {"ucsschool/import/a": "default"})
+    host_ucr.sync(HostConfigRegistry(), ContainerConfigRegistry())
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        "ucsschool/import/a: the host value (unset) doesn't take effect, because the container's"
+        " base-defaults.conf holds 'default'."
     ]
 
 
