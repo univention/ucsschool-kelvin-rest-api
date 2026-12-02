@@ -209,3 +209,231 @@ create_host_ucr_files() {
   [ "$(cat "$errorfile")" = "The application 'UCS@school Kelvin REST API' requires these UCR files on the host: $HOST_UCR_DIR/base-forced.conf. Remove any directory at these paths, run 'ucr dump' to recreate the files, and try again." ]
   ! grep -q "univentionAppVersion" "$MOCK_CALLS"
 }
+
+create_container_ucr_files() {
+  export MOCK_CONTAINER="kelvin-container"
+  export MOCK_CONTAINER_UCR_DIR="$BATS_TEST_TMPDIR/container-univention"
+  mkdir -p "$MOCK_CONTAINER_UCR_DIR"
+  local name
+  for name in $HOST_UCR_FILES; do
+    : > "$MOCK_CONTAINER_UCR_DIR/$name"
+  done
+  ucr set "$CONTAINER_KEY=$MOCK_CONTAINER"
+}
+
+# write_ucr_layer <dir> <file> <key: value>...
+write_ucr_layer() {
+  local dir="$1" name="$2"
+  shift 2
+  {
+    echo "# univention_ $name"
+    echo
+    printf '%s\n' "$@"
+  } > "$dir/$name"
+}
+
+@test "host_ucr_sync_overwrites: prints container values that differ from the host" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$HOST_UCR_DIR" base.conf \
+    "ucsschool/import/a: host" "users/default/b: same" "mail/hosteddomains: example.com"
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf \
+    "ucsschool/import/a: container" "users/default/b: same" "mail/hosteddomains: example.org" \
+    "ucsschool/ldap/c: only in container"
+
+  run host_ucr_sync_overwrites "$MOCK_CONTAINER_UCR_DIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "mail/hosteddomains: 'example.org' -> 'example.com'"$'\n'"ucsschool/import/a: 'container' -> 'host'"$'\n'"ucsschool/ldap/c: 'only in container' -> (unset)" ]
+}
+
+@test "host_ucr_sync_overwrites: compares with the effective host value" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$HOST_UCR_DIR" base.conf "ucsschool/import/a: normal"
+  write_ucr_layer "$HOST_UCR_DIR" base-forced.conf "ucsschool/import/a: forced"
+  write_ucr_layer "$HOST_UCR_DIR" base-defaults.conf "ucsschool/import/b: default"
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf "ucsschool/import/a: forced" "ucsschool/import/b: default"
+
+  run host_ucr_sync_overwrites "$MOCK_CONTAINER_UCR_DIR"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "host_ucr_sync_overwrites: ignores values the sync doesn't change" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$HOST_UCR_DIR" base.conf "ucsschool/import/shadowed: host" "ucsschool/import/host-only: host"
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf \
+    "ucsschool/import/empty: " "ucsschool/import/shadowed: container" "ucsschool/kelvin/log_level: DEBUG" \
+    "ldap/server/name: synced key" "server/role: memberserver"
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base-forced.conf "ucsschool/import/shadowed: forced"
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base-defaults.conf "ucsschool/import/default: container default"
+
+  run host_ucr_sync_overwrites "$MOCK_CONTAINER_UCR_DIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "ldap/server/name: 'synced key' -> (unset)" ]
+}
+
+@test "host_ucr_sync_overwrites: evaluates the templated defaults of the host" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$HOST_UCR_DIR" base.conf "ucsschool/import/base: value"
+  write_ucr_layer "$HOST_UCR_DIR" base-defaults.conf "ucsschool/import/templated: @%@ucsschool/import/base@%@"
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf "ucsschool/import/templated: value"
+
+  run host_ucr_sync_overwrites "$MOCK_CONTAINER_UCR_DIR"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "host_ucr_sync_overwrites: prints empty values that turn a variable with a true default off" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf "ucsschool/validation/username/windows-check: "
+
+  run host_ucr_sync_overwrites "$MOCK_CONTAINER_UCR_DIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "ucsschool/validation/username/windows-check: '' -> (unset)" ]
+
+  write_ucr_layer "$HOST_UCR_DIR" base.conf "ucsschool/validation/username/windows-check: "
+  run host_ucr_sync_overwrites "$MOCK_CONTAINER_UCR_DIR"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "host_ucr_sync_overwrites: knows the variables read with a true default" {
+  [ "$HOST_UCR_EMPTY_IS_FALSE_KEYS" = "ucsschool/validation/username/windows-check" ]
+}
+
+@test "host_ucr_sync_overwrites: fails on unreadable files" {
+  create_host_ucr_files
+  create_container_ucr_files
+  printf 'ucsschool/import/a: \xff\n' > "$MOCK_CONTAINER_UCR_DIR/base.conf"
+
+  run host_ucr_sync_overwrites "$MOCK_CONTAINER_UCR_DIR"
+  [ "$status" -ne 0 ]
+}
+
+@test "host_ucr_sync_overwrites: knows the synced variables" {
+  [ "$HOST_UCR_SYNCED_PREFIXES" = "groups/default/ ucsschool/import/ ucsschool/ldap/ ucsschool/validation/ users/default/" ]
+  [ "$HOST_UCR_SYNCED_KEYS" = "dhcpd/ldap/base ldap/server/name ldap/server/port mail/hosteddomains ucsschool/default/share/nfs ucsschool/local/oulist ucsschool/singlemaster ucsschool/username/max_length" ]
+}
+
+@test "check_host_ucr_sync: returns 1 and prints the overwrites on an upgrade from 5" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf "ucsschool/import/a: container"
+  rm "$MOCK_CONTAINER_UCR_DIR/base-schedule.conf"
+
+  run check_host_ucr_sync 5.1.0
+  [ "$status" -eq 1 ]
+  [ "$output" = "ucsschool/import/a: 'container' -> (unset)" ]
+  grep -q "^docker cp kelvin-container:/etc/univention/base.conf " "$MOCK_CALLS"
+}
+
+@test "check_host_ucr_sync: returns 0 if nothing would change" {
+  create_host_ucr_files
+  create_container_ucr_files
+
+  run check_host_ucr_sync 5.1.0
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "check_host_ucr_sync: skips upgrades from versions with the sync, and installations" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf "ucsschool/import/a: container"
+
+  local version
+  for version in 6.0.0 6.1.0 10.0.0 ""; do
+    run check_host_ucr_sync "$version"
+    [ "$status" -eq 0 ]
+  done
+  run grep -q "^docker " "$MOCK_CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "check_host_ucr_sync: is skipped if the overwrites are accepted" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf "ucsschool/import/a: container"
+
+  local value
+  for value in yes True 1 enabled; do
+    ucr set "$HOST_UCR_SYNC_ACCEPT_KEY=$value"
+    run check_host_ucr_sync 5.1.0
+    [ "$status" -eq 0 ]
+    [ "$output" = "Not checking the UCR variables of the container, because $HOST_UCR_SYNC_ACCEPT_KEY is '$value'." ]
+  done
+
+  ucr set "$HOST_UCR_SYNC_ACCEPT_KEY=no"
+  run check_host_ucr_sync 5.1.0
+  [ "$status" -eq 1 ]
+}
+
+@test "check_host_ucr_sync: is skipped if the container doesn't exist" {
+  create_host_ucr_files
+  create_container_ucr_files
+  ucr set "$CONTAINER_KEY=gone"
+
+  run check_host_ucr_sync 5.1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "Not checking the UCR variables of the container, because the container doesn't exist." ]
+}
+
+@test "check_host_ucr_sync: returns 2 if base.conf of the container can't be read" {
+  create_host_ucr_files
+  create_container_ucr_files
+  rm "$MOCK_CONTAINER_UCR_DIR/base.conf"
+
+  run check_host_ucr_sync 5.1.0
+  [ "$status" -eq 2 ]
+}
+
+@test "check_host_ucr_sync: returns 2 without copying if no temporary directory can be created" {
+  create_host_ucr_files
+  create_container_ucr_files
+  mktemp() { return 1; }
+
+  run check_host_ucr_sync 5.1.0
+  [ "$status" -eq 2 ]
+  run grep -q "^docker cp " "$MOCK_CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "check_host_ucr_sync: returns 2 if the UCR files of the container can't be parsed" {
+  create_host_ucr_files
+  create_container_ucr_files
+  printf 'ucsschool/import/a: \xff\n' > "$MOCK_CONTAINER_UCR_DIR/base.conf"
+
+  run check_host_ucr_sync 5.1.0
+  [ "$status" -eq 2 ]
+}
+
+@test "main: aborts an upgrade that would overwrite values in the container" {
+  create_host_ucr_files
+  create_container_ucr_files
+  write_ucr_layer "$MOCK_CONTAINER_UCR_DIR" base.conf "ucsschool/username/max_length: 15"
+  local errorfile="$BATS_TEST_TMPDIR/error"
+
+  run main --error-file "$errorfile" --old-version 5.1.0
+  [ "$status" -eq 1 ]
+  [ "$(cat "$errorfile")" = "The upgrade would overwrite these UCR variables in the container of the application 'UCS@school Kelvin REST API' with the values of the host:
+ucsschool/username/max_length: '15' -> (unset)
+See https://docs.software-univention.de/ucsschool-kelvin-rest-api/installation-configuration.html#upgrade-to-6" ]
+  run grep -q "univentionAppVersion" "$MOCK_CALLS"
+  [ "$status" -eq 1 ]
+}
+
+@test "main: aborts an upgrade if the UCR files of the container can't be read" {
+  create_host_ucr_files
+  create_container_ucr_files
+  rm "$MOCK_CONTAINER_UCR_DIR/base.conf"
+  local errorfile="$BATS_TEST_TMPDIR/error"
+
+  run main --error-file "$errorfile" --old-version 5.1.0
+  [ "$status" -eq 1 ]
+  [ "$(cat "$errorfile")" = "The UCR variables in the container of the application 'UCS@school Kelvin REST API' couldn't be read to check which values the upgrade would overwrite. See https://docs.software-univention.de/ucsschool-kelvin-rest-api/installation-configuration.html#upgrade-to-6" ]
+}
+

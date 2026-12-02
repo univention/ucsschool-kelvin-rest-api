@@ -29,15 +29,8 @@ and values of these variables that are set inside the container with ``ucr set``
    If the host sets them to values other than the defaults,
    the Kelvin REST API uses these names from then on, also for schools whose objects it created with the default names.
 
-   Before the upgrade, compare the synchronized variables in the container with the host,
-   and set on the host every value of the container that you want to keep:
-
-   .. code-block:: console
-
-      $ PATTERN='^((ucsschool/(import|ldap|validation)|groups/default|users/default)/[^:]*|dhcpd/ldap/base|ldap/server/(name|port)|mail/hosteddomains|ucsschool/(default/share/nfs|local/oulist|singlemaster|username/max_length)): '
-      $ univention-app shell ucsschool-kelvin-rest-api ucr dump | grep -E "$PATTERN" > container.txt
-      $ ucr dump | grep -E "$PATTERN" > host.txt
-      $ diff container.txt host.txt
+   The upgrade aborts if it would overwrite a value that is set inside the container, and lists these variables.
+   :ref:`upgrade-to-6` describes how to keep the values of the container or to take the values of the host.
 
 * Changed: The UCR variables of the host that the Kelvin REST API uses are synchronized into the Docker container every time the container starts,
   including restarts, reinitializations, and upgrades of the app.
@@ -46,6 +39,12 @@ and values of these variables that are set inside the container with ``ucr set``
   A change of such a variable on the host takes effect after a restart of the app.
   Installing or upgrading the app aborts if one of the files :file:`/etc/univention/base*.conf` is missing on the host.
   See :ref:`configuration-host-ucr` (:uv:bug:`52934`).
+* Added: An upgrade from a version before 6.0.0 aborts if the synchronization would overwrite the value of a synchronized UCR variable that is set inside the container,
+  and lists these variables.
+  This includes an empty ``ucsschool/validation/username/windows-check``,
+  which turns the check for Windows reserved names off, while the variable unset on the host turns it on.
+  Setting the UCR variable ``ucsschool/kelvin/accept-host-ucr-sync`` to ``yes`` on the host lets the upgrade overwrite them.
+  See :ref:`upgrade-to-6` (:uv:bug:`52934`).
 * Added: The environment variable ``SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC=true`` starts the Docker container without synchronizing the UCR variables of the host,
   for example while the synchronization fails. See :ref:`configuration-host-ucr` (:uv:bug:`52934`).
 * Changed: An empty value of the UCR variable ``ucsschool/validation/logging/enabled`` disables the validation logging,

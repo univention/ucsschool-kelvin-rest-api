@@ -382,6 +382,8 @@ test kelvin-api:
   rules:
     - changes:
         - kelvin-api/**/*
+        # test_host_ucr.py checks the synced UCR variables in the preinst.
+        - appcenter/preinst
   needs:
     - job: build_docker_image_kelvin
   image:
@@ -442,8 +444,8 @@ test_appcenter_scripts:
       set -euo pipefail
       export DEBIAN_FRONTEND=noninteractive
       apt-get -qq update
-      if ! apt-get -yqq install --no-install-recommends python3 bats; then
-        apt-get -yqq install --no-install-recommends python3 bats
+      if ! apt-get -yqq install --no-install-recommends python3 bats python3-univention-config-registry; then
+        apt-get -yqq install --no-install-recommends python3 bats python3-univention-config-registry
       fi
       # Keep the container lean
       rm -rf /var/lib/apt/lists/*

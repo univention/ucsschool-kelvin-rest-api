@@ -12,6 +12,14 @@ KELVIN_SCHOOL_LIB_HOOKS_PATH="/var/lib/ucs-school-lib/kelvin-hooks"
 KELVIN_CONFIG_PATH="/etc/ucsschool/kelvin"
 HOST_UCR_DIR="/etc/univention"
 HOST_UCR_FILES="base.conf base-defaults.conf base-forced.conf base-ldap.conf base-schedule.conf"
+# Must match SYNCED_PREFIXES and SYNCED_KEYS in kelvin-api/ucsschool/kelvin/host_ucr.py.
+HOST_UCR_SYNCED_PREFIXES="groups/default/ ucsschool/import/ ucsschool/ldap/ ucsschool/validation/ users/default/"
+HOST_UCR_SYNCED_KEYS="dhcpd/ldap/base ldap/server/name ldap/server/port mail/hosteddomains ucsschool/default/share/nfs ucsschool/local/oulist ucsschool/singlemaster ucsschool/username/max_length"
+HOST_UCR_EMPTY_IS_FALSE_KEYS="ucsschool/validation/username/windows-check"
+HOST_UCR_SYNC_FIRST_VERSION="6"
+HOST_UCR_SYNC_ACCEPT_KEY="ucsschool/kelvin/accept-host-ucr-sync"
+CONTAINER_KEY="appcenter/apps/ucsschool-kelvin-rest-api/container"
+DOCS_HOST_UCR_URL="https://docs.software-univention.de/ucsschool-kelvin-rest-api/installation-configuration.html#upgrade-to-6"
 
 # Minimum version of the Provisioning Service app that must be installed
 # somewhere in the domain for Kelvin's provisioning subscription to work.
@@ -147,6 +155,91 @@ missing_host_ucr_files() {
     done
 }
 
+# Empty values in the container are skipped: the join script of Kelvin before
+# the sync copied variables unset on the host as empty ones. The exception are
+# variables read with a true default, which an empty value turns off. Values a
+# higher layer (--force, LDAP policy, schedule) shadows keep taking effect after
+# the sync.
+host_ucr_sync_overwrites() {
+    python3 - "$HOST_UCR_DIR" "$1" "$HOST_UCR_SYNCED_PREFIXES" "$HOST_UCR_SYNCED_KEYS" "$HOST_UCR_EMPTY_IS_FALSE_KEYS" <<'EOF'
+import sys
+
+from univention.config_registry.backend import ReadOnlyConfigRegistry
+
+host_dir, container_dir, prefixes, keys, empty_is_false = sys.argv[1:]
+prefixes = tuple(prefixes.split())
+keys = frozenset(keys.split())
+empty_is_false = frozenset(empty_is_false.split())
+
+
+def registry(directory):
+    class Registry(ReadOnlyConfigRegistry):
+        PREFIX = directory
+
+    return Registry().load()
+
+
+host = registry(host_dir)
+container = registry(container_dir)
+for key, value in sorted(container._registry[container.NORMAL].items()):
+    if not (key in keys or key.startswith(prefixes)):
+        continue
+    if not value and key not in empty_is_false:
+        continue
+    if container.get(key, getscope=True)[0] != container.NORMAL:
+        continue
+    host_value = host.get(key)
+    if host_value != value:
+        print(f"{key}: {value!r} -> {'(unset)' if host_value is None else repr(host_value)}")
+EOF
+}
+
+# Only an upgrade from a version without the sync can overwrite values that
+# admins set in the container on purpose, for example because earlier manuals
+# told them to.
+check_host_ucr_sync() {
+    local old_version="$1"
+    local old_major="${old_version%%.*}"
+    if ! [[ "$old_major" =~ ^[0-9]+$ ]] || [ "$old_major" -ge "$HOST_UCR_SYNC_FIRST_VERSION" ]; then
+        return 0
+    fi
+
+    local accepted
+    accepted="$(ucr get "$HOST_UCR_SYNC_ACCEPT_KEY")"
+    case "${accepted,,}" in
+        yes|true|1|enable|enabled|on)
+            echo "Not checking the UCR variables of the container, because $HOST_UCR_SYNC_ACCEPT_KEY is '$accepted'."
+            return 0
+            ;;
+    esac
+
+    local container
+    container="$(ucr get "$CONTAINER_KEY")"
+    if [ -z "$container" ] || ! docker inspect "$container" > /dev/null 2>&1; then
+        echo "Not checking the UCR variables of the container, because the container doesn't exist."
+        return 0
+    fi
+
+    local tmpdir name result
+    tmpdir="$(mktemp -d)" || return 2
+    for name in $HOST_UCR_FILES; do
+        if ! docker cp "$container:/etc/univention/$name" "$tmpdir/$name" > /dev/null 2>&1 && [ "$name" = "base.conf" ]; then
+            rm -rf "$tmpdir"
+            return 2
+        fi
+    done
+    if ! result="$(host_ucr_sync_overwrites "$tmpdir")"; then
+        rm -rf "$tmpdir"
+        return 2
+    fi
+    rm -rf "$tmpdir"
+    if [ -n "$result" ]; then
+        printf '%s\n' "$result"
+        return 1
+    fi
+    return 0
+}
+
 ################################################################################
 # Main logic wrapped in a function to keep sourcing side-effect free
 ################################################################################
@@ -184,6 +277,25 @@ main() {
       echo "$message" > "$errorfile"
       exit 1
     fi
+
+    overwrites="$(check_host_ucr_sync "$old_version")"
+    case "$?" in
+        0)
+            [ -z "$overwrites" ] || echo "$overwrites"
+            ;;
+        1)
+            message="The upgrade would overwrite these UCR variables in the container of the application 'UCS@school Kelvin REST API' with the values of the host:
+$overwrites
+See $DOCS_HOST_UCR_URL"
+            echo "$message" > "$errorfile"
+            exit 1
+            ;;
+        *)
+            message="The UCR variables in the container of the application 'UCS@school Kelvin REST API' couldn't be read to check which values the upgrade would overwrite. See $DOCS_HOST_UCR_URL"
+            echo "$message" > "$errorfile"
+            exit 1
+            ;;
+    esac
 
     check_provisioning_service_version
     case "$?" in

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import logging
+import subprocess
 from pathlib import Path
 from typing import IO
 
@@ -364,3 +365,29 @@ def test_main_skips_sync_when_requested(
     assert caplog.messages == [
         "Skipped syncing the host UCR variables, because SKIP_UCSSCHOOL_KELVIN_HOST_UCR_SYNC is 'true'."
     ]
+
+
+def repo_file(relative: str) -> Path:
+    path = Path(__file__).parents[2] / relative
+    if not path.exists():
+        pytest.skip(f"{relative} isn't part of the Docker image")
+    return path
+
+
+def test_preinst_checks_the_synced_variables() -> None:
+    preinst = repo_file("appcenter/preinst")
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1" && echo "$HOST_UCR_SYNCED_PREFIXES" && echo "$HOST_UCR_SYNCED_KEYS"',
+            "bash",
+            str(preinst),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    prefixes, keys = result.stdout.splitlines()
+    assert tuple(prefixes.split()) == host_ucr.SYNCED_PREFIXES
+    assert frozenset(keys.split()) == host_ucr.SYNCED_KEYS

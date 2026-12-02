@@ -79,6 +79,142 @@ If problems occur during installation or join script execution, relevant log fil
 #. :file:`/var/log/univention/appcenter.log`
 #. :file:`/var/log/univention/join.log`
 
+.. _upgrade-to-6:
+
+Upgrade to Kelvin 6.0.0
+^^^^^^^^^^^^^^^^^^^^^^^
+
+From version 6.0.0 on, the *UCS\@school Kelvin REST API* takes the UCR variables it uses from the host,
+see :ref:`configuration-host-ucr`.
+Earlier versions kept a copy of these variables in the Docker container,
+and earlier versions of this manual said to change some of them there,
+for example ``ucsschool/username/max_length``.
+The first start after the upgrade overwrites the values in the container with the values of the host.
+
+So that no value is lost unnoticed, an upgrade from a version before 6.0.0 checks the UCR variables of the container first.
+The upgrade aborts before it changes anything,
+if the container sets one of the synchronized variables with ``ucr set`` to a value that differs from the host,
+or that the host doesn't set.
+The terminal and the *App Center* UMC module then list these variables:
+
+.. code-block:: text
+
+   The upgrade would overwrite these UCR variables in the container of the application 'UCS@school Kelvin REST API' with the values of the host:
+   ucsschool/ldap/default/groupprefix/pupils: 'pupils-' -> 'schueler-'
+   ucsschool/username/max_length: '15' -> (unset)
+   See https://docs.software-univention.de/ucsschool-kelvin-rest-api/installation-configuration.html#upgrade-to-6
+
+Each line names a variable, its value in the container, and the value of the host that would replace it.
+``(unset)`` means that the host doesn't set the variable,
+so the upgrade removes it from the container, and the *UCS\@school Kelvin REST API* uses its default.
+
+The check doesn't list:
+
+* empty values, which earlier versions created in the container for variables that the host doesn't set.
+  The exception is ``ucsschool/validation/username/windows-check``:
+  an empty value turns the check for Windows reserved names off, and an unset one turns it on.
+  To keep the check off, set the variable to ``no`` on the host or force it in the container, as described below.
+* values set in the container with ``ucr set --force``, which keep taking effect after the upgrade
+* variables that the host sets, but the container doesn't.
+  They take effect after the upgrade as well, see the :doc:`changelog`.
+
+Decide for each listed variable which value the *UCS\@school Kelvin REST API* should use,
+and follow the matching scenario below.
+Then start the upgrade again.
+The upgrade only continues if no variable is listed any more,
+or if you accept that it overwrites the remaining ones.
+
+.. _upgrade-to-6-host-value:
+
+The value of the host is the right one
+""""""""""""""""""""""""""""""""""""""
+
+The value in the container is outdated, for example because it was copied from the host at the installation
+and the host value changed later, or it isn't needed any more.
+Let the upgrade overwrite it.
+After you have handled all other listed variables,
+set the UCR variable ``ucsschool/kelvin/accept-host-ucr-sync`` to ``yes`` on the host and start the upgrade again:
+
+.. code-block:: console
+
+   $ ucr set ucsschool/kelvin/accept-host-ucr-sync=yes
+   $ univention-app upgrade ucsschool-kelvin-rest-api
+
+The variable only affects upgrades from versions before 6.0.0.
+You can remove it after the upgrade:
+
+.. code-block:: console
+
+   $ ucr unset ucsschool/kelvin/accept-host-ucr-sync
+
+.. _upgrade-to-6-container-value-everywhere:
+
+The value of the container is the right one for the host as well
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+The host should use the value too,
+for example because the value was only ever set in the container by mistake,
+or the UCS\@school import and the UCS\@school UMC modules on the host should behave like the *UCS\@school Kelvin REST API*.
+Set the value on the host:
+
+.. code-block:: console
+
+   $ ucr set ucsschool/username/max_length=15
+
+The variable then isn't listed any more,
+and later changes on the host take effect in the *UCS\@school Kelvin REST API* after a restart of the app.
+
+.. _upgrade-to-6-container-value-only:
+
+The value of the container is only right for the *UCS\@school Kelvin REST API*
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+The *UCS\@school Kelvin REST API* has to use a value that differs from the host,
+and the host has to keep its own value.
+Force the value in the container:
+
+.. code-block:: console
+
+   $ univention-app shell ucsschool-kelvin-rest-api ucr set --force ucsschool/username/max_length=15
+
+The variable then isn't listed any more.
+The forced value persists across restarts, reinitializations, and upgrades of the app,
+and the container log warns on every start that it shadows the value of the host,
+see :ref:`configuration-host-ucr`.
+
+.. _upgrade-to-6-own-sync:
+
+The values were copied from the host by your own script
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+You copy UCR variables from the host into the container yourself,
+for example with a cron job, a hook, or after each upgrade.
+From version 6.0.0 on, the *UCS\@school Kelvin REST API* does this on every start of the container,
+so a variable listed here is one whose copy is outdated,
+or one that your script sets to a value of its own.
+Decide for each of them with the scenarios above.
+After the upgrade, remove your script:
+a value that it writes into the container with ``ucr set`` is overwritten at the next start of the container.
+
+.. _upgrade-to-6-unreadable:
+
+The check can't read the UCR variables of the container
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+If the check can't read the UCR files of the container, the upgrade aborts as well.
+Compare the synchronized variables in the container with the host yourself:
+
+.. code-block:: console
+
+   $ PATTERN='^((ucsschool/(import|ldap|validation)|groups/default|users/default)/[^:]*|dhcpd/ldap/base|ldap/server/(name|port)|mail/hosteddomains|ucsschool/(default/share/nfs|local/oulist|singlemaster|username/max_length)): '
+   $ univention-app shell ucsschool-kelvin-rest-api ucr dump | grep -E "$PATTERN" > container.txt
+   $ ucr dump | grep -E "$PATTERN" > host.txt
+   $ diff container.txt host.txt
+
+Handle each difference with the scenarios above,
+then set ``ucsschool/kelvin/accept-host-ucr-sync`` to ``yes`` on the host to upgrade without the check,
+as described in :ref:`upgrade-to-6-host-value`.
+
 Configuration
 -------------
 
@@ -109,6 +245,7 @@ it synchronizes these variables from the host into the container.
 The synchronization writes the values of the host into the UCR layer of the container that ``ucr set`` writes to:
 a value set inside the container with ``ucr set`` is overwritten, and a variable that isn't set on the host is unset in the container.
 Only a forced value, as described below, takes precedence.
+For the upgrade from a version before 6.0.0, see :ref:`upgrade-to-6`.
 
 The synchronization covers the following UCR variables:
 
