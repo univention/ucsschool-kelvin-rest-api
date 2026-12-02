@@ -59,6 +59,12 @@ source = "code"
 path = "kelvin-api/ucsschool/kelvin/__init__.py"
 expression = "get_version()"
 
+[tool.uv]
+# cracklib is a C extension that builds only against UCS system libraries, and the type check does without it.
+# univention-config-registry would install univention.config_registry a second time,
+# next to univention-configuration-registry.
+exclude-dependencies = ["cracklib", "univention-config-registry"]
+
 [tool.uv.workspace]
 members = [
     "univention-lib-slim",
@@ -83,6 +89,23 @@ univention-debhelper = { url = "https://git.knut.univention.de/univention/dev/uc
 univention-configuration-registry = { url = "https://git.knut.univention.de/univention/dev/ucs/-/archive/release-5.2-5/ucs-release-5.2-5.tar.gz?path=base/univention-config-registry", subdirectory = "base/univention-config-registry" }
 kelvin-connector = { workspace = true }
 provisioning-consumer-lib = { index = "knut" }
+# The UCS packages of the dev group.
+ucs-test = { git = "https://git.knut.univention.de/univention/dev/ucs.git", branch = "5.2-8", subdirectory = "test/ucs-test" }
+univention-appcenter = { git = "https://git.knut.univention.de/univention/dev/ucs.git", branch = "5.2-8", subdirectory = "management/univention-appcenter" }
+univention-debug-python = { git = "https://git.knut.univention.de/univention/dev/ucs.git", branch = "5.2-8", subdirectory = "base/univention-debug-python" }
+univention-directory-listener = { git = "https://git.knut.univention.de/univention/dev/ucs.git", branch = "5.2-8", subdirectory = "management/univention-directory-listener" }
+univention-management-console = { git = "https://git.knut.univention.de/univention/dev/ucs.git", branch = "5.2-8", subdirectory = "management/univention-management-console" }
+univention-python = { git = "https://git.knut.univention.de/univention/dev/ucs.git", branch = "5.2-8", subdirectory = "base/univention-python" }
+
+# The version is a placeholder: setuptools-scm finds no tag, and only dh-python derives it from debian/changelog.
+# The C extensions need the UCS libraries; ty reads only the Python sources.
+[tool.uv.extra-build-variables]
+ucs-test = { SETUPTOOLS_SCM_PRETEND_VERSION = "0", UNIVENTION_SKIP_EXTENSIONS = "1" }
+univention-appcenter = { SETUPTOOLS_SCM_PRETEND_VERSION = "0", UNIVENTION_SKIP_EXTENSIONS = "1" }
+univention-debug-python = { SETUPTOOLS_SCM_PRETEND_VERSION = "0", UNIVENTION_SKIP_EXTENSIONS = "1" }
+univention-directory-listener = { SETUPTOOLS_SCM_PRETEND_VERSION = "0", UNIVENTION_SKIP_EXTENSIONS = "1" }
+univention-management-console = { SETUPTOOLS_SCM_PRETEND_VERSION = "0", UNIVENTION_SKIP_EXTENSIONS = "1" }
+univention-python = { SETUPTOOLS_SCM_PRETEND_VERSION = "0", UNIVENTION_SKIP_EXTENSIONS = "1" }
 
 # explicit: GitLab forwards unknown packages to PyPI, so otherwise every package resolves from knut.
 [[tool.uv.index]]
@@ -114,6 +137,13 @@ dev = [
     { include-group = "test" },
     "eralchemy[graphviz]>=1.6.0",
     "ty==0.0.107",
+    # For ty: the UCS packages that the code running on UCS imports.
+    "ucs-test",
+    "univention-appcenter",
+    "univention-debug-python",
+    "univention-directory-listener",
+    "univention-management-console",
+    "univention-python",
 ]
 
 [tool.ruff]

@@ -108,10 +108,16 @@ repos:
       - id: reuse-lint-file
   - repo: local
     hooks:
+      - id: git-sources
+        name: uv sources from one git repository move together
+        entry: ./.gitlab-ci/check-git-sources
+        language: python
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock)$
       - id: ty
-        name: ty (relative to baseline)
+        name: ty (relative to baseline; prerequisites see README.md)
         language: system
-        entry: uv run ty check
+        entry: uv run --locked ty check
         pass_filenames: false
         files: ^(.*\.py|(.*/)?pyproject\.toml|uv\.lock|ty\.toml|ty-baseline\.json)$
 

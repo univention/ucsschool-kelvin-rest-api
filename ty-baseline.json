@@ -5,12 +5,6 @@
       {
         "rule": "import-not-found",
         "startColumn": 5,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
         "endColumn": 19,
         "lineCount": 1
       },
@@ -24,6 +18,12 @@
         "rule": "import-not-found",
         "startColumn": 5,
         "endColumn": 30,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 15,
+        "endColumn": 31,
         "lineCount": 1
       }
     ],
@@ -31,12 +31,6 @@
       {
         "rule": "import-not-found",
         "startColumn": 5,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
         "endColumn": 19,
         "lineCount": 1
       },
@@ -50,6 +44,12 @@
         "rule": "import-not-found",
         "startColumn": 5,
         "endColumn": 30,
+        "lineCount": 1
+      },
+      {
+        "rule": "missing-attribute",
+        "startColumn": 15,
+        "endColumn": 31,
         "lineCount": 1
       }
     ],
@@ -3909,9 +3909,9 @@
     ],
     "ucs-school-import/usr/lib/univention-directory-listener/system/school_creation_http_api_update.py": [
       {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 24,
+        "rule": "incompatible-attribute-override",
+        "startColumn": 10,
+        "endColumn": 23,
         "lineCount": 1
       },
       {
@@ -4045,27 +4045,7 @@
         "lineCount": 1
       }
     ],
-    "ucs-school-lib/modules/ucsschool/lib/info.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 7,
-        "endColumn": 23,
-        "lineCount": 1
-      }
-    ],
     "ucs-school-lib/modules/ucsschool/lib/internetrules.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 38,
-        "lineCount": 1
-      },
       {
         "rule": "missing-attribute",
         "startColumn": 49,
@@ -8722,36 +8702,6 @@
     "ucs-school-lib/modules/ucsschool/lib/school_umc_base.py": [
       {
         "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 38,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 42,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 53,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 53,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
         "startColumn": 13,
         "endColumn": 38,
         "lineCount": 1
@@ -8910,18 +8860,6 @@
     "ucs-school-lib/modules/ucsschool/lib/school_umc_ldap_connection.py": [
       {
         "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 39,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 38,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
         "startColumn": 21,
         "endColumn": 67,
         "lineCount": 1
@@ -9000,12 +8938,6 @@
         "rule": "missing-module-member",
         "startColumn": 27,
         "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 38,
         "lineCount": 1
       },
       {
@@ -9564,12 +9496,6 @@
     "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/01_school_resource.py": [
       {
         "rule": "import-not-found",
-        "startColumn": 7,
-        "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
         "startColumn": 5,
         "endColumn": 44,
         "lineCount": 1
@@ -9606,12 +9532,6 @@
         "rule": "import-not-found",
         "startColumn": 5,
         "endColumn": 44,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 29,
         "lineCount": 1
       },
       {
@@ -9723,21 +9643,9 @@
     ],
     "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin-performance/conftest.py": [
       {
-        "rule": "import-not-found",
-        "startColumn": 7,
-        "endColumn": 29,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
+        "rule": "invalid-explicit-return",
         "startColumn": 15,
-        "endColumn": 37,
+        "endColumn": 19,
         "lineCount": 1
       }
     ],
@@ -9826,12 +9734,6 @@
       }
     ],
     "ucs-test-ucsschool-kelvin/modules/univention/testing/ucsschool/kelvin_api.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 7,
-        "endColumn": 40,
-        "lineCount": 1
-      },
       {
         "rule": "import-not-found",
         "startColumn": 7,

@@ -252,6 +252,34 @@ Refresh the baseline from the repository root, where its paths start:
 uv run ty check --update-baseline
 ```
 
+The `dev` dependency group in `pyproject.toml` holds ty
+and the UCS Python packages that the code running on UCS imports:
+the app center scripts, UDM hooks, listener modules, the UMC parts of `ucs-school-lib` and the ucs-tests.
+uv builds them from the `ucs` repository.
+Locally, this needs `uv` on `PATH`
+and the build prerequisites of `python-ldap` (see above).
+The first run clones the `ucs` repository:
+about 2 to 3 minutes and 1.4 GB in the uv cache.
+
+Not every UCS package can join the group:
+
+- `univention-directory-manager-modules` and `univention-lib`:
+  the workspace's slim copies carry these names,
+  so imports of the UDM modules they leave out, such as `univention.udm` and `univention.admin.hook`,
+  stay unresolved, and the baseline lists them as `import-not-found`.
+- `univention-config-registry`:
+  `univention-configuration-registry`, a runtime dependency, already installs `univention.config_registry`,
+  so `exclude-dependencies` under `[tool.uv]` keeps the second copy out.
+- C extensions that build only against UCS system libraries, such as `cracklib`:
+  when `uv lock` or `uv sync` fails on such a transitive dependency
+  and the type check does without its types,
+  add it to `exclude-dependencies` and run `uv lock`.
+
+To resolve imports in your editor, use ty's language server,
+the ty extension in VS Code or `uv run ty server` in any other LSP client,
+and select `.venv` as the Python interpreter,
+so that the VS Code extension runs the locked ty.
+
 ty is a dev dependency in `uv.lock`,
 so the hook and CI run the same version.
 Renovate opens a merge request for each ty release.
@@ -261,3 +289,47 @@ New versions often add rules, so on that merge request:
 2. Review its diff.
    An entry the new version adds may be a real bug: fix it rather than accept it.
 3. Commit the baseline to the same merge request.
+
+`[tool.uv.sources]` in `pyproject.toml` takes the UCS packages
+from the branch of the `ucs` repository that the Kelvin image is based on, `5.2-7`,
+but `uv.lock` pins the commit it resolved,
+so new commits on that branch reach the type check only when you move the lock:
+
+1. Move the lock of the UCS packages, leaving the third-party libraries where they are,
+   and refresh the baseline:
+
+   ```shell
+   make typecheck-update-ucs
+   ```
+
+2. Review the baseline diff, as for a ty release.
+3. Commit `uv.lock` and `ty-baseline.json` together:
+   CI checks the locked UCS code against the baseline.
+
+When the Kelvin image moves to a newer UCS patch level,
+set its branch as `branch` in all git sources and move the lock the same way.
+The `git-sources` pre-commit hook fails while the sources or the locked commits differ.
+
+### Type checking against unreleased UCS changes
+
+To type-check Kelvin against changes to a UCS package before they are upstream,
+install the package from a local checkout of the `ucs` repository.
+In `pyproject.toml`, replace the package's line in `[tool.uv.sources]`,
+here `univention-management-console` with `ucs` cloned next to this repository,
+and append the `config-settings-package` table:
+
+```toml
+univention-management-console = { path = "../ucs/management/univention-management-console", editable = true }
+```
+
+```toml
+[tool.uv.config-settings-package]
+univention-management-console = { editable_mode = "strict" }
+```
+
+ty cannot follow the import hook of the default setuptools editable install;
+`strict` links the source files instead.
+Edits to existing files take effect at once;
+after adding a module, run `uv sync --reinstall-package univention-management-console`.
+Do not commit these changes to `pyproject.toml` and `uv.lock`:
+`git checkout pyproject.toml uv.lock` undoes them.

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 SHELL := /usr/bin/env bash
-.PHONY: help fetch-vm-data build-docker-image dev-server update-architecture-docs
+.PHONY: help fetch-vm-data build-docker-image dev-server update-architecture-docs typecheck typecheck-update-ucs
 .DEFAULT_GOAL := help
 
 VM_CONF_DIR := "dev/_vm_config"
@@ -20,6 +20,14 @@ export PRINT_HELP_PYSCRIPT
 
 help:
 	@python3 -c "$$PRINT_HELP_PYSCRIPT" < $(MAKEFILE_LIST)
+
+typecheck: ## Type checks against ty-baseline.json, prerequisites see README.md
+	uv run --locked ty check
+
+# `uv lock --upgrade` would also move the third-party libraries and mix their diagnostics into the baseline diff.
+typecheck-update-ucs: ## Locks the UCS packages to the head of their branch and refreshes ty-baseline.json
+	uv lock $$(sed -n 's/^\([a-z-]*\) = { git = .*/--upgrade-package \1/p' pyproject.toml)
+	uv run --locked ty check --update-baseline
 
 update-architecture-docs: ## Updates entity tables and diagrams in the architecture documentation
 	# This is a semi manual process: If sqlalchemy class names change, they need to

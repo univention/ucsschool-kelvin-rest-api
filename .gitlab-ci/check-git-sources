@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Univention GmbH
+# SPDX-License-Identifier: AGPL-3.0-only
+"""
+Check that the uv sources from one git repository move together.
+
+All sources in `[tool.uv.sources]` of `pyproject.toml` that name the same repository
+must name the same branch, tag or rev,
+and `uv.lock` must lock all packages from that repository at the same commit.
+uv accepts a mix silently, and the type check then runs against several versions of one repository.
+"""
+
+import sys
+import tomllib
+from collections import defaultdict
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+PYPROJECT = "pyproject.toml"
+LOCK = "uv.lock"
+
+
+def repository(url: str) -> str:
+    return urlunsplit(urlsplit(url)._replace(query="", fragment=""))
+
+
+def source_refs(pyproject: dict[str, Any]) -> dict[str, dict[str, str]]:
+    refs: defaultdict[str, dict[str, str]] = defaultdict(dict)
+    for name, sources in pyproject.get("tool", {}).get("uv", {}).get("sources", {}).items():
+        for source in sources if isinstance(sources, list) else [sources]:
+            if "git" in source:
+                keys = [key for key in ("branch", "tag", "rev") if key in source]
+                ref = " ".join(f"{key} {source[key]}" for key in keys) or "default branch"
+                refs[repository(source["git"])][name] = ref
+    return refs
+
+
+def locked_commits(lock: dict[str, Any]) -> dict[str, dict[str, str]]:
+    commits: defaultdict[str, dict[str, str]] = defaultdict(dict)
+    for package in lock.get("package", []):
+        url = package.get("source", {}).get("git")
+        if url:
+            commits[repository(url)][package["name"]] = urlsplit(url).fragment
+    return commits
+
+
+def mismatches(kind: str, path: str, values_by_repository: dict[str, dict[str, str]]) -> list[str]:
+    errors: list[str] = []
+    for repo, values in sorted(values_by_repository.items()):
+        if len(set(values.values())) > 1:
+            listing = "".join(f"\n  {name}: {value}" for name, value in sorted(values.items()))
+            errors.append(f"{path}: the packages from {repo} name different {kind}s:{listing}")
+    return errors
+
+
+def main() -> int:
+    with open(PYPROJECT, "rb") as fd:
+        pyproject = tomllib.load(fd)
+    with open(LOCK, "rb") as fd:
+        lock = tomllib.load(fd)
+    errors = mismatches("ref", PYPROJECT, source_refs(pyproject)) + mismatches(
+        "commit", LOCK, locked_commits(lock)
+    )
+    for error in errors:
+        print(error, file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
