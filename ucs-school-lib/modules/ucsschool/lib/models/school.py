@@ -764,7 +764,7 @@ class School(RoleSupportMixin, UCSSchoolHelperAbstractClass):
         formerly in shell hook 40dhcp_dns_marktplatz_ucsschoolrole
         """
         ou_lower = self.name.lower()
-        if ucr.is_true("ucsschool/singlemaster", True):
+        if ucr.is_true("ucsschool/singlemaster", False):
             mod = udm.get("computers/domaincontroller_master")
             # UDM computer object of master can be found with "cn={hostname}", using the hostname
             # from its fqdn, which is in ucr["ldap/master"].

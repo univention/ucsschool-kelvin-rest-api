@@ -59,6 +59,9 @@ and values of these variables that are set inside the container with ``ucr set``
   Create the first school of a single server on the host instead.
   The parameter ``alter_dhcpd_base`` no longer changes ``dhcpd/ldap/base``,
   and setting it to ``false`` only suppresses the warning, see :ref:`configuration-host-ucr` (:uv:bug:`52934`).
+* Fixed: Creating a school no longer adds the role of a single server to the Primary Directory Node if the host doesn't set the UCR variable ``ucsschool/singlemaster``,
+  as on a multi-server domain.
+  Before, the empty value that the join script copied into the container hid the error (:uv:bug:`52934`).
 
 v5.1.0 (TBD)
 ------------
