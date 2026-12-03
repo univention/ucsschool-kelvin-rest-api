@@ -133,6 +133,43 @@ arrives. If a row is persistently wrong, the remedy is a fresh Provisioning
 event for that object (or re-prefilling the subscription), not manual editing.
 See :doc:`synchronisation`.
 
+API container restarts in a loop because of a broken UCR file
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``docker/start-kelvin.sh`` exits if ``kelvin-sync-host-ucr`` fails,
+so Docker restarts the API container again and again.
+The container log names the broken file.
+An error about a file of the host,
+which starts with ``Host UCR file`` or names a path below :file:`/host-ucr`,
+says how to fix it on the host.
+An error about a file of the container gives no fix:
+``Container UCR file /etc/univention/base.conf isn't valid UTF-8``,
+or an ``OSError`` naming a file below :file:`/etc/univention`, such as :file:`base.conf.lock`.
+
+``univention-app shell`` needs a running container,
+so fix a broken :file:`base*.conf` file of the container from the host with ``docker cp``,
+which also works on a stopped or restarting container.
+The UCR variable ``appcenter/apps/ucsschool-kelvin-rest-api/container`` of the host holds the ID of the API container.
+For example for :file:`base.conf`:
+
+.. code-block:: console
+
+   $ CONTAINER="$(ucr get appcenter/apps/ucsschool-kelvin-rest-api/container)"
+   $ docker cp "$CONTAINER:/etc/univention/base.conf" base.conf
+   $ LC_ALL=C.UTF-8 grep --line-number --text --line-regexp --invert-match '.*' base.conf
+   $ vi base.conf
+   $ docker cp base.conf "$CONTAINER:/etc/univention/base.conf"
+   $ univention-app restart ucsschool-kelvin-rest-api
+
+The ``grep`` command prints the lines that aren't valid UTF-8.
+Replace their invalid bytes with the intended characters.
+
+Recreating the container with ``univention-app reinitialize`` doesn't help with a broken :file:`base*.conf` file:
+``appcenter/store_data`` copies the :file:`base*.conf` files of the old container
+to :file:`/var/lib/univention-appcenter/apps/ucsschool-kelvin-rest-api/data/backup/`,
+the data directory of the app on the host,
+and ``appcenter/restore_data_after_setup`` moves them into the new container.
+
 Internal details
 -----------------
 
