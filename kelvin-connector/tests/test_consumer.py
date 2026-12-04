@@ -4,6 +4,7 @@
 import sqlite3
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,6 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
+from ucsschool_objects import Group, LoadSpec, ReferenceNotFound, Role, User
 from ucsschool_objects.core.adapters.sqlalchemy import (
     build_kelvin_storage_session_factory,
     sqlalchemy_mapper_factory,
@@ -236,12 +238,14 @@ async def test_is_relevant_group_with_unmatched_role_returns_false(handler):
 # ── handle_event ──────────────────────────────────────────────────────────────
 
 
-def _queue_event(num_delivered: int = 1, body: dict | None = None) -> QueryEventObject:
+def _queue_event(
+    num_delivered: int = 1, body: dict | None = None, topic: str = "users/user"
+) -> QueryEventObject:
     return {
         "publisher_name": "udm-listener",
         "ts": _TS,
         "realm": "udm",
-        "topic": "users/user",
+        "topic": topic,
         "sequence_number": 42,
         "num_delivered": num_delivered,
         "body": body if body is not None else {"old": None, "new": _user_payload()},
@@ -511,8 +515,7 @@ async def test_user_event_relinks_member_of_group_after_school_change(sqlite_eng
     for school in (old_school, new_school):
         await handler.handle_event(_school_event(None, school))
     group = _group_payload()
-    group_event = _queue_event(body={"old": None, "new": group})
-    group_event["topic"] = "groups/group"
+    group_event = _queue_event(body={"old": None, "new": group}, topic="groups/group")
     await handler.handle_event(group_event)
     user = _user_payload()
     user["properties"] |= {
@@ -665,9 +668,7 @@ async def storage() -> AsyncGenerator[tuple[KelvinConnectorEventHandler, SchoolI
 
 
 def _school_event(old: AttributeMapping | None, new: AttributeMapping) -> QueryEventObject:
-    queued = _queue_event(body={"old": old, "new": new})
-    queued["topic"] = "container/ou"
-    return queued
+    return _queue_event(body={"old": old, "new": new}, topic="container/ou")
 
 
 async def test_merged_event_replaces_school(
@@ -693,3 +694,130 @@ async def test_merged_event_keeps_old_school_when_create_fails(
     ):
         await handler.handle_event(replace)
     assert await school_ids() == [uuid.UUID(old_id)]
+
+
+def _named_user(name: str, role: str, **properties: object) -> AttributeMapping:
+    user = _user_payload()
+    user["dn"] = f"uid={name},cn=users,dc=test"
+    user["properties"] |= {
+        "username": name,
+        "ucsschoolRecordUID": name,
+        "ucsschoolRole": [f"{role}:school:testschool"],
+        "mailPrimaryAddress": None,
+        **properties,
+    }
+    return user
+
+
+async def _send_with_reference(
+    handler: KelvinConnectorEventHandler,
+    operation: str,
+    payload: AttributeMapping,
+    reference: str,
+    topic: str,
+) -> None:
+    """Send ``payload`` as a create, or as a modify of the object stored without ``reference``."""
+    old = None
+    if operation == "modify":
+        old = deepcopy(payload)
+        old["properties"][reference] = []
+        await handler.handle_event(_queue_event(body={"old": None, "new": old}, topic=topic))
+    await handler.handle_event(_queue_event(body={"old": old, "new": payload}, topic=topic))
+
+
+async def _related_ids(
+    handler: KelvinConnectorEventHandler, model: type[User | Group], public_id: str, relation: str
+) -> set[str]:
+    async with handler.synchronization_manager.storage_factory.transaction_scope() as session:
+        manager = session.groups if model is Group else session.users
+        stored = await manager.get(uuid.UUID(public_id), load=LoadSpec.from_model(model))
+    return {str(related.public_id) for related in getattr(stored, relation)}
+
+
+async def test_consumer_redelivers_user_whose_guardian_vanished_mid_sync(
+    storage: tuple[KelvinConnectorEventHandler, SchoolIds], consumer
+) -> None:
+    """The guardian passes the pre-filter, then is deleted before the student is written."""
+    handler, _ = storage
+    await handler.handle_event(_school_event(None, _school_payload()))
+    guardian = _named_user("guardian", "legal_guardian")
+    await handler.handle_event(_queue_event(body={"old": None, "new": guardian}))
+    student = _named_user("student", "student", ucsschoolLegalGuardian=[guardian["dn"]])
+    consumer.handler = handler
+    consumer._fetch_event.return_value = _queue_event(body={"old": {}, "new": student})
+    fetch_users = SynchronizationManager._fetch_users_by_dns
+
+    async def fetch_then_delete(self, dns, label, mapper, storage):
+        users = await fetch_users(self, dns, label, mapper, storage)
+        for user in users:
+            await storage.users.delete(user.public_id)
+        return users
+
+    with (
+        patch.object(SynchronizationManager, "_fetch_users_by_dns", fetch_then_delete),
+        pytest.raises(ReferenceNotFound),
+    ):
+        await consumer.process_one_event()
+    consumer._acknowledge_event.assert_not_called()
+
+    storage_factory = handler.synchronization_manager.storage_factory
+    async with storage_factory.transaction_scope() as session:
+        await session.users.delete(uuid.UUID(guardian["properties"]["univentionObjectIdentifier"]))
+    await consumer.process_one_event()
+
+    consumer._acknowledge_event.assert_called_once()
+    async with storage_factory.transaction_scope() as session:
+        student_id = uuid.UUID(student["properties"]["univentionObjectIdentifier"])
+        stored = await session.users.get(student_id, load=LoadSpec.from_model(User))
+    assert stored.legal_guardians == set()
+
+
+@pytest.mark.parametrize("operation", ["create", "modify"])
+async def test_group_event_skips_unknown_member_until_the_member_is_created(
+    storage: tuple[KelvinConnectorEventHandler, SchoolIds], operation: str
+) -> None:
+    handler, _ = storage
+    await handler.handle_event(_school_event(None, _school_payload()))
+    async with handler.synchronization_manager.storage_factory.transaction_scope() as session:
+        await session.roles.create(Role(name="school_class", display_name={}))
+    group = _group_payload()
+    student = _named_user("student", "student", groups=[group["dn"]])
+    group["properties"]["users"] = [student["dn"]]
+    group_id = group["properties"]["univentionObjectIdentifier"]
+
+    await _send_with_reference(handler, operation, group, "users", "groups/group")
+    assert await _related_ids(handler, Group, group_id, "members") == set()
+
+    await handler.handle_event(_queue_event(body={"old": None, "new": student}))
+    assert await _related_ids(handler, Group, group_id, "members") == {
+        student["properties"]["univentionObjectIdentifier"]
+    }
+
+
+@pytest.mark.parametrize("operation", ["create", "modify"])
+@pytest.mark.parametrize(
+    "relation, reference",
+    [("legal_guardians", "ucsschoolLegalGuardian"), ("legal_wards", "ucsschoolLegalWard")],
+)
+async def test_user_event_skips_unknown_legal_relative_until_the_relative_is_created(
+    storage: tuple[KelvinConnectorEventHandler, SchoolIds],
+    operation: str,
+    relation: str,
+    reference: str,
+) -> None:
+    handler, _ = storage
+    await handler.handle_event(_school_event(None, _school_payload()))
+    student = _named_user("student", "student")
+    guardian = _named_user("guardian", "legal_guardian")
+    student["properties"]["ucsschoolLegalGuardian"] = [guardian["dn"]]
+    guardian["properties"]["ucsschoolLegalWard"] = [student["dn"]]
+    first, second = (student, guardian) if relation == "legal_guardians" else (guardian, student)
+    first_id = first["properties"]["univentionObjectIdentifier"]
+
+    await _send_with_reference(handler, operation, first, reference, "users/user")
+    assert await _related_ids(handler, User, first_id, relation) == set()
+
+    await handler.handle_event(_queue_event(body={"old": None, "new": second}))
+    assert await _related_ids(handler, User, first_id, relation) == {
+        second["properties"]["univentionObjectIdentifier"]
+    }
