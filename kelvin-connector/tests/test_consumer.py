@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from ucsschool_objects import ReferenceNotFound
+from ucsschool_objects import LoadSpec, ReferenceNotFound, User
 from ucsschool_objects.core.adapters.sqlalchemy import (
     build_kelvin_storage_session_factory,
     sqlalchemy_mapper_factory,
@@ -652,3 +652,51 @@ async def test_merged_event_keeps_old_school_when_create_fails(
     ):
         await handler.handle_event(replace)
     assert await school_ids() == [uuid.UUID(old_id)]
+
+
+async def test_consumer_redelivers_user_whose_guardian_vanished_mid_sync(
+    storage: tuple[KelvinConnectorEventHandler, SchoolIds], consumer
+) -> None:
+    """The guardian passes the pre-filter, then is deleted before the student is written."""
+    handler, _ = storage
+    await handler.handle_event(_school_event(None, _school_payload()))
+    guardian_id, student_id = _uid(), _uid()
+    guardian = _user_payload(guardian_id)
+    guardian["dn"] = "uid=guardian,cn=users,dc=test"
+    guardian["properties"] |= {
+        "username": "guardian",
+        "ucsschoolRecordUID": "guardian",
+        "ucsschoolRole": ["legal_guardian:school:testschool"],
+    }
+    await handler.handle_event(_queue_event(body={"old": None, "new": guardian}))
+    student = _user_payload(student_id)
+    student["properties"] |= {
+        "ucsschoolLegalGuardian": [guardian["dn"]],
+        "mailPrimaryAddress": None,
+    }
+    consumer.handler = handler
+    consumer._fetch_event.return_value = _queue_event(body={"old": {}, "new": student})
+    fetch_users = SynchronizationManager._fetch_users_by_dns
+
+    async def fetch_then_delete(self, dns, label, mapper, storage):
+        users = await fetch_users(self, dns, label, mapper, storage)
+        for user in users:
+            await storage.users.delete(user.public_id)
+        return users
+
+    with (
+        patch.object(SynchronizationManager, "_fetch_users_by_dns", fetch_then_delete),
+        pytest.raises(ReferenceNotFound),
+    ):
+        await consumer.process_one_event()
+    consumer._acknowledge_event.assert_not_called()
+
+    storage_factory = handler.synchronization_manager.storage_factory
+    async with storage_factory.transaction_scope() as session:
+        await session.users.delete(uuid.UUID(guardian_id))
+    await consumer.process_one_event()
+
+    consumer._acknowledge_event.assert_called_once()
+    async with storage_factory.transaction_scope() as session:
+        stored = await session.users.get(uuid.UUID(student_id), load=LoadSpec.from_model(User))
+    assert stored.legal_guardians == set()
