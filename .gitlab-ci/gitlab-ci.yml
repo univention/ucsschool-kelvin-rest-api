@@ -220,7 +220,7 @@ variables:
 
 build_changelog_html:
   stage: build
-  image: gitregistry.knut.univention.de/univention/dev/docs/sphinx-docker/base@sha256:5d6aac4c1f8d7af49db226d07984f01c3f6c0e99e78d671942a9ffd32cb60639
+  image: gitregistry.knut.univention.de/univention/dev/docs/sphinx-docker/base@sha256:5669280a5652c2a905d7464fefa8e78d5d10c7bc6d308c2e105ab53ba992e1bd
   script:
     - pip install lxml
     - ./build_docs.py
