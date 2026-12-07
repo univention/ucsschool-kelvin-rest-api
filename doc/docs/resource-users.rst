@@ -300,7 +300,7 @@ who is a school administrator at another school.
 To search for a role at a specific school,
 use the ``ucsschool_roles`` parameter.
 
-.. versionchanged:: 5.1.0
+.. versionchanged:: 6.0.0
 
    The version 2 API supports the ``roles`` parameter,
    with two differences to the version 1 API:
