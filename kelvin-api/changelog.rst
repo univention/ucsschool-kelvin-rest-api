@@ -62,6 +62,10 @@ and values of these variables that are set inside the container with ``ucr set``
 * Fixed: Creating a school no longer adds the role of a single server to the Primary Directory Node if the host doesn't set the UCR variable ``ucsschool/singlemaster``,
   as on a multi-server domain.
   Before, the empty value that the join script copied into the container hid the error (:uv:bug:`52934`).
+* Fixed: The ``school_classes`` and ``workgroups`` of a user no longer contain the school prefix
+  when the prefix in the group name differs in case from the school name,
+  for example the class ``School-1a`` of the school ``SCHOOL`` is returned as ``1a``, not as ``School-1a``.
+  The version 1 API also no longer removes the school name when it appears later in the group name.
 
 v5.1.0 (TBD)
 ------------

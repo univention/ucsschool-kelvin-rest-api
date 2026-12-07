@@ -15,7 +15,7 @@ import pytest
 from pydantic import ValidationError
 from ucsschool_objects import UNLOADED, Group, Role, School, SchoolMembership, User
 
-from ucsschool.kelvin.routers.v1.user import UserCreateModel, UserPatchModel
+from ucsschool.kelvin.routers.v1.user import UserCreateModel, UserPatchModel, relative_group_name
 from ucsschool.kelvin.routers.v2.user import _school_classes_and_workgroups
 
 
@@ -99,6 +99,32 @@ def test_relative_name_strips_prefix_only_not_recurring_substring() -> None:
     user = _user(_group("a-a-1", "a", "school_class"))
     school_classes, _ = _school_classes_and_workgroups(user)
     assert school_classes == {"a": ["a-1"]}
+
+
+def test_relative_name_strips_prefix_with_different_case() -> None:
+    user = _user(
+        _group("DemoSchool-1a", "DEMOSCHOOL", "school_class"),
+        _group("demoschool-chess", "DEMOSCHOOL", "workgroup"),
+    )
+    school_classes, workgroups = _school_classes_and_workgroups(user)
+    assert school_classes == {"DEMOSCHOOL": ["1a"]}
+    assert workgroups == {"DEMOSCHOOL": ["chess"]}
+
+
+@pytest.mark.parametrize(
+    "name,school,expected",
+    (
+        ("DEMOSCHOOL-1a", "DEMOSCHOOL", "1a"),
+        ("DemoSchool-1a", "DEMOSCHOOL", "1a"),
+        ("authority-School-1b", "authority-school", "1b"),
+        ("DEMOSCHOOL-7-grade-a", "DEMOSCHOOL", "7-grade-a"),
+        ("a-a-1", "a", "a-1"),
+        ("1a", "DEMOSCHOOL", "1a"),
+        ("OTHER-1a", "DEMOSCHOOL", "OTHER-1a"),
+    ),
+)
+def test_relative_group_name(name: str, school: str, expected: str) -> None:
+    assert relative_group_name(name, school) == expected
 
 
 def test_groups_are_grouped_per_school() -> None:

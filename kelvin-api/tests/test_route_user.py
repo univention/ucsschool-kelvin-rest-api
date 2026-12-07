@@ -34,6 +34,7 @@ from ucsschool.kelvin.routers.v1.user import (
     _validate_date_format,
     _validate_date_range,
     fix_case_of_ous,
+    relative_group_name,
     set_password_hashes,
     userexpiry_to_shadowExpire,
 )
@@ -122,13 +123,13 @@ async def compare_lib_api_user(  # noqa: C901
             for school, classes in value.items():
                 assert school in lib_user.school_classes
                 assert set(classes) == {
-                    kls.replace(f"{school}-", "") for kls in lib_user.school_classes[school]
+                    relative_group_name(kls, school) for kls in lib_user.school_classes[school]
                 }
         elif key == "workgroups":
             for school, workgroups in value.items():
                 assert school in lib_user.workgroups
                 assert set(workgroups) == {
-                    wg.replace(f"{school}-", "") for wg in lib_user.workgroups[school]
+                    relative_group_name(wg, school) for wg in lib_user.workgroups[school]
                 }
         else:
             lib_user_value = getattr(lib_user, key)

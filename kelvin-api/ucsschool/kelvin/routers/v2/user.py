@@ -41,6 +41,7 @@ from ..v1.user import (
     delete,
     get as v1_get,
     partial_update,
+    relative_group_name,
     search as v1_search,
 )
 from ._filters import (
@@ -238,7 +239,7 @@ def _school_classes_and_workgroups(
 
     for group in user.groups:
         role_names = [role.name for role in group.roles]
-        relative_name = group.name.removeprefix(f"{group.school.name}-")
+        relative_name = relative_group_name(group.name, group.school.name)
         if "school_class" in role_names:
             school_classes.setdefault(group.school.name, []).append(relative_name)
         if "workgroup" in role_names:

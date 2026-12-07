@@ -107,6 +107,14 @@ def remove_url(request: Request, url: str) -> str:
     return url_to_name(request, "user", UserCreateModel.unscheme_and_unquote(url))
 
 
+def relative_group_name(name: str, school: str) -> str:
+    """Strip the school prefix from a group name, ignoring case like LDAP does."""
+    prefix = f"{school}-"
+    if name.lower().startswith(prefix.lower()):
+        return name[len(prefix) :]
+    return name
+
+
 class PasswordsHashes(KelvinBaseModel):
     user_password: List[str] = Field(
         ...,
@@ -354,16 +362,14 @@ class UserModel(UserBaseModel, APIAttributesMixin):
         kwargs["school_classes"] = dict(
             (
                 school,
-                sorted(
-                    kls.replace("{}-".format(school), "") for kls in kwargs["school_classes"][school]
-                ),
+                sorted(relative_group_name(kls, school) for kls in kwargs["school_classes"][school]),
             )
             for school in sorted(kwargs["school_classes"].keys())
         )
         kwargs["workgroups"] = dict(
             (
                 school,
-                sorted(wg.replace("{}-".format(school), "") for wg in kwargs["workgroups"][school]),
+                sorted(relative_group_name(wg, school) for wg in kwargs["workgroups"][school]),
             )
             for school in sorted(kwargs["workgroups"].keys())
         )
