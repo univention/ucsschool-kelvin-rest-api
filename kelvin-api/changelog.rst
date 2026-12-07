@@ -32,6 +32,12 @@ and values of these variables that are set inside the container with ``ucr set``
    The upgrade aborts if it would overwrite a value that is set inside the container, and lists these variables.
    :ref:`upgrade-to-6` describes how to keep the values of the container or to take the values of the host.
 
+.. important::
+
+   Kelvin instances before version 6.0.0 ignore the ``roles`` parameter of the version 2 user search
+   and answer with all users, without an error.
+   Upgrade all Kelvin instances in the domain before clients use the ``roles`` parameter.
+
 * Changed: The UCR variables of the host that the Kelvin REST API uses are synchronized into the Docker container every time the container starts,
   including restarts, reinitializations, and upgrades of the app.
   Before, the join script copied only some of them once, and an upgrade restored outdated values.
@@ -67,15 +73,6 @@ and values of these variables that are set inside the container with ``ucr set``
   and no longer scans the objects created during startup.
   Listing 3550 users with the version 2 API takes 40 % less time.
   Each worker can need up to about 20 % more memory for large listings with the version 1 API.
-
-v5.1.0 (TBD)
-------------
-.. important::
-
-   Kelvin instances before version 5.1.0 ignore the ``roles`` parameter of the version 2 user search
-   and answer with all users, without an error.
-   Upgrade all Kelvin instances in the domain before clients use the ``roles`` parameter.
-
 * Fixed (version 2 API only): The user search ignored the ``roles`` parameter and returned all users.
   The parameter can be repeated,
   and a user matches when they have each given role, at any of their schools.
