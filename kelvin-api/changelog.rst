@@ -66,6 +66,7 @@ and values of these variables that are set inside the container with ``ucr set``
   The Kelvin REST API runs the Python garbage collector less often
   and no longer scans the objects created during startup.
   Listing 3550 users with the version 2 API takes 40 % less time.
+  Each worker can need up to about 20 % more memory for large listings with the version 1 API.
 
 v5.1.0 (TBD)
 ------------
