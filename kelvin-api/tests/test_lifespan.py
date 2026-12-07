@@ -4,6 +4,7 @@
 import gc
 import logging
 import sqlite3
+import weakref
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -66,6 +67,29 @@ def test_lifespan_tunes_garbage_collection(
     with TestClient(app):
         assert gc.get_threshold() == GC_THRESHOLDS
         assert gc.get_freeze_count() > 0
+
+
+class _Node:
+    next: "_Node"
+
+
+@patch("ucsschool.kelvin.service.dependency._get_alembic_head_revision", return_value=HEAD_REVISION)
+def test_lifespan_frees_startup_garbage_before_freezing(
+    _mock_get_head: MagicMock, db_path: Path, app: FastAPI
+) -> None:
+    _set_db_revision(db_path, HEAD_REVISION)
+    gc.unfreeze()
+    cycle = _Node()
+    cycle.next = cycle
+    cycle_ref = weakref.ref(cycle)
+    del cycle
+
+    gc.disable()
+    try:
+        with TestClient(app):
+            assert cycle_ref() is None
+    finally:
+        gc.enable()
 
 
 @patch("ucsschool.kelvin.service.dependency._get_alembic_head_revision", return_value=HEAD_REVISION)

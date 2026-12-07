@@ -53,10 +53,12 @@ def tune_garbage_collection() -> None:
     CPython's default thresholds that triggers several full collections per
     request, each of which scans the whole heap. Everything created during
     startup lives as long as the worker, so frozen it is never scanned again.
+    Startup garbage is collected first, as frozen garbage is never freed.
 
     Call it last during startup: objects created after the freeze are tracked.
     """
     gc.set_threshold(*GC_THRESHOLDS)
+    gc.collect()
     gc.freeze()
 
 
