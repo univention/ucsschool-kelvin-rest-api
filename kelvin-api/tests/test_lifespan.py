@@ -4,6 +4,7 @@
 import gc
 import logging
 import sqlite3
+import sys
 import weakref
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -57,6 +58,11 @@ def test_lifespan_starts_up_when_db_is_compatible(
         assert app.state.health_check_db_engine is not app.state.db_engine
 
 
+@pytest.mark.xfail(
+    (3, 14, 0) <= sys.version_info[:3] < (3, 14, 5),
+    reason="CPython 3.14.0 to 3.14.4 ignore threshold2 and report it as 0",
+    strict=True,
+)
 @patch("ucsschool.kelvin.service.dependency._get_alembic_head_revision", return_value=HEAD_REVISION)
 def test_lifespan_tunes_garbage_collection(
     _mock_get_head: MagicMock, db_path: Path, app: FastAPI
