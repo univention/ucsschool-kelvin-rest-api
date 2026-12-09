@@ -552,9 +552,11 @@ class _DriverError(Exception):
 def test_runner_pauses_the_ccf_while_the_kelvin_db_is_unavailable(exc: DBAPIError) -> None:
     task = _task("users/user", _user_payload())
     attrs = dict(task["attrs"])
+    runner = _runner(exc=exc)
+    consumer = _consumer()
 
     with pytest.raises(TargetServiceError, match="the Kelvin DB is unavailable") as raised:
-        _runner(exc=exc)(_consumer(), task)
+        runner(consumer, task)
 
     assert raised.value.delay == KELVIN_DB_UNAVAILABLE_DELAY
     assert raised.value.__cause__ is exc
