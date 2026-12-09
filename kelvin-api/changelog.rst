@@ -115,6 +115,8 @@ v4.2.0 (TBD)
   and retries a failed change with a growing delay instead of restarting the container.
   A change that still fails after three attempts, or whose data is invalid,
   is kept in the table ``ccf.morgue`` instead of being discarded.
+  While the Kelvin database is unavailable, the connector pauses
+  and then retries the change without counting an attempt.
 
 v4.1.0 (2026-10-01)
 -------------------

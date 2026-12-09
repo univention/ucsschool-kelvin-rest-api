@@ -9,7 +9,7 @@ from typing import Any, TypeVar
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
-from ccf import CallbackResult, CcfDatabaseError, Consumer, Old, Task
+from ccf import CallbackResult, CcfDatabaseError, Consumer, Old, TargetServiceError, Task
 from kelvin_connector.log import install_request_id_record_factory
 from kelvin_connector.loop_thread import AsyncioLoopThread
 from kelvin_connector.models import (
@@ -27,11 +27,13 @@ from kelvin_connector.models import (
     UserModifyEvent,
 )
 from kelvin_connector.tasks import (
+    KELVIN_DB_UNAVAILABLE_DELAY,
     TaskProcessor,
     TaskRunner,
     is_relevant,
     old_state,
 )
+from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
 from typing_extensions import override
 
 T = TypeVar("T")
@@ -41,7 +43,7 @@ def _uid() -> str:
     return str(uuid.uuid4())
 
 
-# The attrs the ccf_templates/provisioning templates render: the DN as sent
+# The attrs the ccf_templates templates render: the DN as sent
 # and the message's `new.properties`.
 
 
@@ -153,6 +155,7 @@ def _consumer(old: dict[str, Any] | None = None, exc: Exception | None = None) -
             "dn": "",
             "attrs": old,
             "request_id": "req-0",
+            "processed_at": None,
         }
         consumer.get_old.return_value = row
     else:
@@ -419,7 +422,7 @@ def test_runner_skips_irrelevant_objects_without_using_the_loop() -> None:
 
     result = TaskRunner(loop_thread, MagicMock(), timeout=10)(_consumer(), task)
 
-    assert result == CallbackResult.SuccessSkipped
+    assert result == CallbackResult.SuccessSkipped()
     loop_thread.run.assert_not_called()
     assert task["attrs"] == attrs
 
@@ -429,7 +432,7 @@ def test_runner_skips_unknown_object_types_without_reading_old() -> None:
 
     result = _runner()(consumer, _task("unknown/type", {"dn": "cn=x", "properties": {}}))
 
-    assert result == CallbackResult.SuccessSkipped
+    assert result == CallbackResult.SuccessSkipped()
     consumer.get_old.assert_not_called()
 
 
@@ -522,3 +525,54 @@ def test_runner_lets_a_ccf_database_error_escape() -> None:
         runner(consumer, task)
 
     assert task["attrs"] == attrs
+
+
+class _DriverError(Exception):
+    """A DB-API error as psycopg raises it: `sqlstate` is None without a server response."""
+
+    def __init__(self, sqlstate: str | None) -> None:
+        super().__init__(f"driver error {sqlstate}")
+        self.sqlstate: str | None = sqlstate
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(OperationalError("SELECT", None, _DriverError(None)), id="connection refused"),
+        pytest.param(OperationalError("SELECT", None, Exception("locked")), id="no sqlstate attribute"),
+        pytest.param(OperationalError("SELECT", None, _DriverError("08006")), id="connection failure"),
+        pytest.param(InterfaceError("SELECT", None, _DriverError("57P01")), id="admin shutdown"),
+        pytest.param(OperationalError("SELECT", None, _DriverError("57P03")), id="cannot connect now"),
+        pytest.param(
+            DBAPIError("SELECT", None, _DriverError("XX000"), connection_invalidated=True),
+            id="connection invalidated",
+        ),
+    ],
+)
+def test_runner_pauses_the_ccf_while_the_kelvin_db_is_unavailable(exc: DBAPIError) -> None:
+    task = _task("users/user", _user_payload())
+    attrs = dict(task["attrs"])
+
+    with pytest.raises(TargetServiceError, match="the Kelvin DB is unavailable") as raised:
+        _runner(exc=exc)(_consumer(), task)
+
+    assert raised.value.delay == KELVIN_DB_UNAVAILABLE_DELAY
+    assert raised.value.__cause__ is exc
+    assert task["attrs"] == attrs
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(OperationalError("SELECT", None, _DriverError("40P01")), id="deadlock"),
+        pytest.param(OperationalError("SELECT", None, _DriverError("57014")), id="statement timeout"),
+        pytest.param(IntegrityError("INSERT", None, _DriverError(None)), id="integrity error"),
+    ],
+)
+def test_runner_reports_other_database_errors_as_failure(exc: DBAPIError) -> None:
+    # They may be specific to the object: a pause would retry it forever.
+    result = _runner(exc=exc)(_consumer(), _task("users/user", _user_payload()))
+
+    assert result.kind == "Failure"
+    assert result.msg is not None
+    assert result.msg.startswith(f"{type(exc).__name__}: ")

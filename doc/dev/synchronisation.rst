@@ -155,7 +155,7 @@ mirroring the rest of the project:
    and the mapping of the result onto the CCF's ``CallbackResult``
    (see `Reliability`_).
 
-``ccf_templates/provisioning/``
+``ccf_templates/``
    CCF provisioning templates that turn each message into the task's ``attrs``:
    ``{"dn": <DN as sent>, "properties": <new.properties>}``.
    The CCF's own ``task["dn"]`` is normalized (converted to lower case),
@@ -250,6 +250,14 @@ The callback reports one result per task:
   ``ccf.CcfDatabaseError``) → the exception escapes the callback.
   The CCF retries the task right away without counting an error,
   so an outage of the database never sends a task to the morgue.
+* **Kelvin DB unavailable** (connection refused or lost,
+  the server shutting down or starting up)
+  → the callback raises ``ccf.TargetServiceError``.
+  The CCF pauses all processing for 30 seconds
+  and then runs the same task again first, without counting an error,
+  so an outage of the Kelvin DB never sends a task to the morgue.
+  Other database errors (e.g. a deadlock or a statement timeout)
+  may be specific to one object and count as ``Failure``.
 * **Other error or timeout** → ``Failure``.
   A validation error reports the failing fields and messages
   but not their values.

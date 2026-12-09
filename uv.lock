@@ -339,9 +339,12 @@ wheels = [
 
 [[package]]
 name = "ccf"
-version = "0.1.1"
-source = { path = "ccf-0.1.1.tar.gz" }
-sdist = { hash = "sha256:b877f39a3e800d27a23512cef78b118ada279352abc5da88591d5e16dfc8be5b" }
+version = "0.1.2"
+source = { registry = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/simple" }
+sdist = { url = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/files/de1862834a4b61aef49b146a62014e1eea5df8e174194f6370e127bad50b39f6/ccf-0.1.2.tar.gz", hash = "sha256:de1862834a4b61aef49b146a62014e1eea5df8e174194f6370e127bad50b39f6" }
+wheels = [
+    { url = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/files/d2b5b2a4d02feb7123f96cda82dd7ab468c9573f51311460a946cbb0551db773/ccf-0.1.2-py3-none-any.whl", hash = "sha256:d2b5b2a4d02feb7123f96cda82dd7ab468c9573f51311460a946cbb0551db773" },
+]
 
 [[package]]
 name = "certifi"
@@ -965,8 +968,8 @@ name = "httpcore2"
 version = "2.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/cb/f3/1db7aa2bc2524062192bb0e0323969492d1883152a232fe36eea65f4e35c/httpcore2-2.13.1.tar.gz", hash = "sha256:e0aa977abe17e69a3b820a24542a6fa88702676d83880b8d194dcd18408e5103", size = 68071, upload-time = "2026-09-23T07:47:22.372Z" }
 wheels = [
@@ -1077,7 +1080,7 @@ requires-dist = [
 dev = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
     { name = "allure-pytest", specifier = ">=2.16.0" },
-    { name = "ccf", path = "ccf-0.1.1.tar.gz" },
+    { name = "ccf", specifier = "==0.1.2", index = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/simple" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", specifier = ">=0.21" },
     { name = "pytest-cov", specifier = ">=4.0.0" },
@@ -2570,7 +2573,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "allure-pytest", specifier = ">=2.16.0" },
-    { name = "ccf", path = "ccf-0.1.1.tar.gz" },
+    { name = "ccf", index = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/simple" },
     { name = "coverage", specifier = ">=7.16.2" },
     { name = "eralchemy", extras = ["graphviz"], specifier = ">=1.6.0" },
     { name = "factory-boy", specifier = ">=3.1.0" },

@@ -5,7 +5,7 @@
 The task only uses what CCF offers anyway:
 
 - ``task["attrs"]`` is ``{"dn": …, "properties": …}`` (rendered by the
-  ``ccf_templates/provisioning`` templates from the message's ``new`` side,
+  ``ccf_templates`` templates from the message's ``new`` side,
   the DN as sent) on a create or modify, and ``{}`` on a delete.
 - A delete needs only the task's ``obj_id`` (the ``univentionObjectIdentifier``)
   and ``dn``, never CCF's ``old`` table: objects synced before the CCF had an
@@ -25,8 +25,9 @@ import re
 from collections.abc import Coroutine, Mapping
 from typing import cast
 
-from ccf import CallbackResult, CcfDatabaseError, Consumer, Task
+from ccf import CallbackResult, CcfDatabaseError, Consumer, TargetServiceError, Task
 from pydantic import ValidationError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from kelvin_connector.models import (
     DeletePayload,
@@ -57,6 +58,15 @@ logger = logging.getLogger(__name__)
 # Case-insensitive like the cn itself: on a delete, the name is taken from the
 # CCF's normalized (lower case) DN.
 HOST_GROUP_NAME_RE = re.compile(r"OU(.*)-DC-(Edukativnetz|Verwaltungsnetz)", re.IGNORECASE)
+
+# How long the CCF pauses all processing when the Kelvin DB is unavailable
+# (the CCF's default).
+KELVIN_DB_UNAVAILABLE_DELAY = 30
+
+# SQLSTATE classes of a lost or refused connection: connection exceptions and
+# the server shutting down or starting up. Other database errors (deadlocks,
+# statement timeouts, constraint violations) may be specific to one object.
+CONNECTION_SQLSTATE_PREFIXES = ("08", "57P")
 
 # The properties kept in CCF's `old` table. Only the row's existence is used
 # (create or modify); the properties identify the object for an admin.
@@ -136,6 +146,20 @@ def _leaf_value(dn: str) -> str:
         return rdns(dn)[0][1]
     except (ValueError, IndexError):
         return ""
+
+
+def _kelvin_db_unavailable(exc: DBAPIError) -> bool:
+    """Whether `exc` means the Kelvin DB cannot be reached, not that this task failed.
+
+    A refused connection has no SQLSTATE, and SQLAlchemy cannot mark it as a
+    disconnect (there is no connection yet), so both are checked.
+    """
+    if exc.connection_invalidated:
+        return True
+    if not isinstance(exc, (OperationalError, InterfaceError)):
+        return False
+    sqlstate: object = getattr(exc.orig, "sqlstate", None)
+    return sqlstate is None or str(sqlstate).startswith(CONNECTION_SQLSTATE_PREFIXES)
 
 
 def _validation_summary(exc: ValidationError) -> str:
@@ -251,6 +275,17 @@ class TaskRunner:
             # A failed read of the CCF's own database is not the task's fault:
             # if it escapes, the CCF retries the task without counting an error.
             raise
+        except DBAPIError as exc:
+            if not _kelvin_db_unavailable(exc):
+                logger.exception("Object %s failed", task["obj_id"])
+                return CallbackResult.Failure(f"{type(exc).__name__}: {exc}")
+            # Not the task's fault, and every other task would fail the same
+            # way: the CCF pauses all processing and then runs this task again
+            # first, without counting an error.
+            raise TargetServiceError(
+                f"the Kelvin DB is unavailable: {type(exc).__name__}: {exc}",
+                delay=KELVIN_DB_UNAVAILABLE_DELAY,
+            ) from exc
         except ValidationError as exc:
             # Retrying cannot fix invalid data, but CCF's error limit moves
             # the task to the morgue after a few attempts anyway.
@@ -269,13 +304,13 @@ class TaskRunner:
         udm_module = task["udm_module"]
         if udm_module not in OBJECT_TYPES:
             logger.info("Skipping object %s: unknown udm_module %s", task["obj_id"], udm_module)
-            return CallbackResult.SuccessSkipped
+            return CallbackResult.SuccessSkipped()
         new = task["attrs"]
         if not new:
             # Independent of CCF's `old` table (see the module docstring).
             return self._on_loop(task, self.processor.delete(udm_module, task["obj_id"], task["dn"]))
         if not is_relevant(udm_module, new):
-            return CallbackResult.SuccessSkipped
+            return CallbackResult.SuccessSkipped()
         if consumer.get_old(task["obj_id"]) is None:
             result = self._on_loop(task, self.processor.create(udm_module, new))
         else:

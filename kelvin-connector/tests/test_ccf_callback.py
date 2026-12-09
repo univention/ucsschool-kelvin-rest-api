@@ -43,11 +43,11 @@ def test_a_failed_setup_leaves_the_connector_unset() -> None:
 
 def test_run_hands_the_task_to_the_runner_after_setup(connector: MagicMock) -> None:
     consumer, task = MagicMock(), MagicMock()
-    connector.runner.return_value = CallbackResult.SuccessSkipped
+    connector.runner.return_value = CallbackResult.SuccessSkipped()
 
     ccf_callback.setup()
 
-    assert ccf_callback.run(consumer, task) == CallbackResult.SuccessSkipped
+    assert ccf_callback.run(consumer, task) == CallbackResult.SuccessSkipped()
     connector.runner.assert_called_once_with(consumer, task)
 
 

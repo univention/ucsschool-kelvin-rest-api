@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # The CCF image the Kelvin connector is built on (target connector-prod); a
-# global ARG, as it names a FROM image and fills the base.name label.
-ARG CCF_BASE_IMAGE=gitregistry.knut.univention.de/dwiesent/common-connector-framework/ccf-python-postgres:0.1.1
+# global ARG, as it names a FROM image and fills the base.name label. Keep the
+# version in sync with the `ccf` package in kelvin-connector/pyproject.toml.
+ARG CCF_BASE_IMAGE=gitregistry.knut.univention.de/dwiesent/common-connector-framework/ccf-python-postgres:0.1.2
 
 FROM gitregistry.knut.univention.de/univention/dev/projects/ucs-base-image/ucs-base-python-527:0.24.4@sha256:ce6f7576cd5dd832b3be89ac83e83b9624ca9ea3560f6158bb8c4189c3409660 AS base
 
@@ -36,7 +37,7 @@ COPY univention-directory-manager-modules-slim ./univention-directory-manager-mo
 COPY univention-lib-slim ./univention-lib-slim
 COPY ucsschool-objects ./ucsschool-objects
 COPY kelvin-connector ./kelvin-connector
-COPY openapi-client-udm-1.0.2.tar.gz ccf-0.1.1.tar.gz ./
+COPY openapi-client-udm-1.0.2.tar.gz ./
 COPY ucs-test-ucsschool-kelvin ./ucs-test-ucsschool-kelvin
 
 ARG KELVIN_BUILD_VERSION="999.0.0"
@@ -77,7 +78,7 @@ COPY univention-directory-manager-modules-slim ./univention-directory-manager-mo
 COPY univention-lib-slim ./univention-lib-slim
 COPY ucsschool-objects ./ucsschool-objects
 COPY kelvin-connector ./kelvin-connector
-COPY openapi-client-udm-1.0.2.tar.gz ccf-0.1.1.tar.gz ./
+COPY openapi-client-udm-1.0.2.tar.gz ./
 COPY ucs-school-import/usr/share/ucs-school-import/configs/ /usr/share/ucs-school-import/configs/
 COPY ucs-school-import/modules/ucsschool/lib/create_ou.py ucs-school-lib/modules/ucsschool/lib/create_ou.py
 COPY kelvin-api/usr/share/ucs-school-import/checks/*.py /usr/share/ucs-school-import/checks/
@@ -126,7 +127,7 @@ RUN apt-get update \
 
 WORKDIR /src
 # The whole workspace: uv checks the lockfile against all members.
-COPY uv.lock pyproject.toml openapi-client-udm-1.0.2.tar.gz ccf-0.1.1.tar.gz ./
+COPY uv.lock pyproject.toml openapi-client-udm-1.0.2.tar.gz ./
 COPY kelvin-api ./kelvin-api
 COPY ucs-school-import ./ucs-school-import
 COPY ucs-school-lib ./ucs-school-lib

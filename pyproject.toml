@@ -82,15 +82,21 @@ openapi-client-udm = { path = "openapi-client-udm-1.0.2.tar.gz" }
 univention-debhelper = { url = "https://git.knut.univention.de/univention/dev/ucs/-/archive/release-5.2-5/ucs-release-5.2-5.tar.gz?path=packaging/univention-debhelper", subdirectory = "packaging/univention-debhelper" }
 univention-configuration-registry = { url = "https://git.knut.univention.de/univention/dev/ucs/-/archive/release-5.2-5/ucs-release-5.2-5.tar.gz?path=base/univention-config-registry", subdirectory = "base/univention-config-registry" }
 kelvin-connector = { workspace = true }
-# CCF's Python package (the CCF image embeds it; needed for tests and typing).
-# The CCF repository is not public: the sdist is built from its `python/`
-# directory at the commit of the connector's base image (docker/Dockerfile),
-# currently 0f6f4b94e8c6b248a5ab7de9479bad6b9ba0e15f (`uv build --sdist`).
-ccf = { path = "ccf-0.1.1.tar.gz" }
+# CCF's Python package (the CCF image embeds it; needed for tests and typing),
+# from CCF's package registry. Its version (pinned in kelvin-connector's dev
+# group) must match the connector's base image (docker/Dockerfile). CCF's CI
+# re-publishes a version on every build of its default branch, so a later
+# build can change the hashes in uv.lock: `uv lock --upgrade-package ccf`.
+ccf = { index = "ccf" }
 
 [[tool.uv.index]]
 name = "uldap3"
 url = "https://git.knut.univention.de/api/v4/projects/701/packages/pypi/simple"
+explicit = true
+
+[[tool.uv.index]]
+name = "ccf"
+url = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/simple"
 explicit = true
 
 [dependency-groups]
