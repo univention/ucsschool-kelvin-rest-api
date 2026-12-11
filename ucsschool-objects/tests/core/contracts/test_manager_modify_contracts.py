@@ -422,6 +422,58 @@ async def test_group_manager_modify_members(
 
 
 @pytest.mark.asyncio
+async def test_group_manager_modify_school_and_members_links_new_school_memberships(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+    user_factory: AsyncUserFactory,
+    school_factory: AsyncSchoolFactory,
+    school_membership_factory: AsyncSchoolMembershipFactory,
+) -> None:
+    school_a = await school_factory()
+    school_b = await school_factory()
+    group = await group_factory(school=school_a)
+    user = await user_factory()
+    membership = await school_membership_factory(user=user, school=school_b)
+
+    group_domain = to_group(await _load_group_full(db_session, group.public_id))
+    dst = copy.copy(group_domain)
+    dst.school = to_school(school_b)
+    dst.members = {to_user(user)}
+    ops = _create_patch(group_domain, dst, replace_fields=frozenset({"school"}))
+
+    await SQLAlchemyGroupManager(db_session).modify(group.public_id, ops)
+
+    loaded = await _load_group_full(db_session, group.public_id)
+    assert [m.id for m in loaded.members] == [membership.id]
+
+
+@pytest.mark.asyncio
+async def test_group_manager_modify_school_relinks_unchanged_members(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+    user_factory: AsyncUserFactory,
+    school_factory: AsyncSchoolFactory,
+    school_membership_factory: AsyncSchoolMembershipFactory,
+) -> None:
+    school_a = await school_factory()
+    school_b = await school_factory()
+    user = await user_factory()
+    membership_a = await school_membership_factory(user=user, school=school_a)
+    membership_b = await school_membership_factory(user=user, school=school_b)
+    group = await group_factory(school=school_a, members=[membership_a])
+
+    group_domain = to_group(await _load_group_full(db_session, group.public_id))
+    dst = copy.copy(group_domain)
+    dst.school = to_school(school_b)
+    ops = _create_patch(group_domain, dst, replace_fields=frozenset({"school"}))
+
+    await SQLAlchemyGroupManager(db_session).modify(group.public_id, ops)
+
+    loaded = await _load_group_full(db_session, group.public_id)
+    assert [m.id for m in loaded.members] == [membership_b.id]
+
+
+@pytest.mark.asyncio
 async def test_group_manager_modify_allowed_email_senders_users(
     db_session: AsyncSession,
     group_factory: AsyncGroupFactory,

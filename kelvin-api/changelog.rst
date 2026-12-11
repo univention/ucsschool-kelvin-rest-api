@@ -82,6 +82,10 @@ v5.1.0 (TBD)
   The version 2 API also accepts every other combination
   and returns an empty list for a combination that no user can have.
   An unknown role is rejected with the status code ``422``.
+* Fixed (version 2 API only): When a group moved to another school,
+  the Kelvin DB kept its members linked to their membership in the old school,
+  or dropped them if the same change also changed the members.
+  The members are now linked to their membership in the new school (Issue #224).
 
 v5.0.0 (2026-11-12)
 -------------------
