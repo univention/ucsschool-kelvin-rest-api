@@ -92,6 +92,11 @@ v5.1.0 (TBD)
   when a change sets another school for the group.
   The Kelvin REST API doesn't allow changing the school of a group,
   so this only guards against changes made outside UCS@school (Issue #224).
+* Changed (version 2 API only): The library that stores objects in the Kelvin DB
+  distinguishes an object that doesn't exist
+  from a missing object that a stored object refers to.
+  Changing a group now fails, as creating one already did,
+  if a member has no membership in the group's school (Issue #224).
 
 v5.0.0 (2026-11-12)
 -------------------

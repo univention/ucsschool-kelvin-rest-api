@@ -42,7 +42,7 @@ from ucsschool_objects.core.adapters.sqlalchemy.query_schema import (
     compose_field_map,
     get_exposed_fields,
 )
-from ucsschool_objects.core.domain.errors import NotFound, UnsupportedOperation
+from ucsschool_objects.core.domain.errors import EntityNotFound, UnsupportedOperation
 from ucsschool_objects.core.domain.json import PatchDict, to_json
 from ucsschool_objects.core.domain.load_spec import LoadSpec
 from ucsschool_objects.core.domain.models import User
@@ -446,7 +446,7 @@ class SQLAlchemyUserManager(Manager[User]):
             stmt = _with_user_load_options(stmt, load, self._LOAD_ATTRIBUTE_MAP)
         result = (await self._session.execute(stmt)).scalar_one_or_none()
         if result is None:
-            raise NotFound(object_type="User", public_id=str(public_id))
+            raise EntityNotFound(object_type="User", public_id=str(public_id))
         return to_user(result)
 
     async def search(
@@ -514,7 +514,7 @@ class SQLAlchemyUserManager(Manager[User]):
         stmt = self._modify_query(public_id, m_memberships, m_guardians, m_wards)
         result = (await self._session.execute(stmt)).scalar_one_or_none()
         if result is None:
-            raise NotFound(object_type="User", public_id=str(public_id))
+            raise EntityNotFound(object_type="User", public_id=str(public_id))
 
         user = to_user(result)
         target = apply_patch(operations=operations, current_domain_obj=user)
@@ -527,4 +527,4 @@ class SQLAlchemyUserManager(Manager[User]):
         stmt = delete(UserModel).where(UserModel.public_id == public_id)
         result = cast(CursorResult[None], await self._session.execute(stmt))
         if result.rowcount == 0:
-            raise NotFound(object_type="User", public_id=str(public_id))
+            raise EntityNotFound(object_type="User", public_id=str(public_id))

@@ -146,14 +146,14 @@ mix of reads and writes   →  transaction_scope  (rollback covers everything)
 
 ```python
 import uuid
-from ucsschool_objects import NotFound
+from ucsschool_objects import EntityNotFound
 
 
 async def get_school(school_id: uuid.UUID):
     async with storage_factory.session_scope() as storage:
         try:
             return await storage.schools.get(school_id)
-        except NotFound:
+        except EntityNotFound:
             return None
 ```
 
@@ -379,7 +379,7 @@ No framework or persistence imports; stdlib only.
   an adapter eagerly loads, GraphQL-style.
   Relationships default to "unloaded" and must be explicitly requested.
 - **`errors.py`** — domain exception hierarchy rooted at `CorelibError`
-  (`NotFound`, `InvalidFilter`, `UnsupportedFilterField`, …).
+  (`EntityNotFound`, `ReferenceNotFound`, `InvalidFilter`, `UnsupportedFilterField`, …).
   Raised by adapters, caught by callers.
 - **`validators.py`** — domain-level invariant checks for the domain models.
 
@@ -564,7 +564,7 @@ Bug #123456
 
 - All domain exceptions inherit from `CorelibError`.
 - Filter-related exceptions inherit from `InvalidFilter`.
-- Adapters raise domain exceptions (e.g., `NotFound`, `InvalidFilter`),
+- Adapters raise domain exceptions (e.g., `EntityNotFound`, `InvalidFilter`),
   never raw SQLAlchemy or database errors.
 - Exception constructors store context attributes (`field`, `operator`, `value`, …)
   before calling `super().__init__(message)`.

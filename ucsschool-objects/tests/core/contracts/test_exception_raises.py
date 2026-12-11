@@ -11,11 +11,11 @@ from ucsschool_objects import (
     And,
     EmptyAndClause,
     EmptyOrClause,
+    EntityNotFound,
     Filter,
     InvalidFilter,
     InvalidInFilter,
     InvalidPatternFilter,
-    NotFound,
     Operator,
     Or,
     SearchQuery,
@@ -181,13 +181,13 @@ async def test_not_found_raised_for_missing_object(
     object_type: str,
 ) -> None:
     """
-    Tests whether Manager.get raises NotFound with correct object_type and
+    Tests whether Manager.get raises EntityNotFound with correct object_type and
     public_id for unknown IDs.
     """
     missing_id = uuid.uuid4()
     manager = manager_cls(db_session)
 
-    with pytest.raises(NotFound) as exc_info:
+    with pytest.raises(EntityNotFound) as exc_info:
         await manager.get(missing_id)
     assert exc_info.value.object_type == object_type
     assert exc_info.value.public_id == str(missing_id)

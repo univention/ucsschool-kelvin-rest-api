@@ -15,7 +15,7 @@ from ucsschool_objects.core.adapters.sqlalchemy.managers._shared import (
     fetch_one_by_public_id,
     generate_public_id,
 )
-from ucsschool_objects.core.domain.errors import NotFound
+from ucsschool_objects.core.domain.errors import ReferenceNotFound
 from ucsschool_objects.core.domain.models import (
     UNLOADED,
     UNSET,
@@ -205,7 +205,7 @@ async def resolve_group_create_relations(
     member_users_by_id = await bulk_fetch_by_public_id(
         session, UserModel, member_user_public_ids, "User"
     )
-    membership_models = await _resolve_group_member_memberships(
+    membership_models = await resolve_group_member_memberships(
         session,
         member_users_by_id,
         school_model,
@@ -249,7 +249,7 @@ async def resolve_group_create_relations(
     )
 
 
-async def _resolve_group_member_memberships(
+async def resolve_group_member_memberships(
     session: AsyncSession,
     users_by_public_id: dict[UUID, UserModel],
     school_model: SchoolModel,
@@ -276,7 +276,7 @@ async def _resolve_group_member_memberships(
     result: list[SchoolMembershipModel] = []
     for user in users_by_public_id.values():
         if user.id not in by_user_id:
-            raise NotFound(
+            raise ReferenceNotFound(
                 object_type="SchoolMembership",
                 public_id=f"user={user.public_id}, school={school_model.public_id}",
             )
