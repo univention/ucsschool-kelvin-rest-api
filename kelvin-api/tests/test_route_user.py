@@ -1959,6 +1959,57 @@ async def test_patch_legal_guardians(
 
 
 @pytest.mark.asyncio
+async def test_user_synced_before_its_legal_guardian(
+    api_version,
+    auth_header,
+    url_fragment,
+    ldap_base,
+    create_ou_using_python,
+    new_import_user,
+    import_config,
+    udm_kwargs,
+    udm_users_user_props,
+    schedule_delete_user_dn,
+    retry_until_replicated,
+):
+    """A user referencing a guardian absent from the Kelvin DB still syncs; the guardian's own
+    event links them later. A UDM user without ucsschoolRole is never synced, so it stays absent."""
+    if api_version != "v2":
+        pytest.skip("only v2 reads the Kelvin DB the connector writes")
+    school = await create_ou_using_python()
+    student: ImportUser = await new_import_user(school, role_student, disabled=False)
+    guardian_props = await udm_users_user_props(school)
+    new_firstname = f"{student.firstname}x"
+    async with UDM(**udm_kwargs) as udm:
+        guardian = await udm.get("users/user").new()
+        guardian.options["ucsschoolLegalGuardian"] = True
+        guardian.position = f"cn=users,ou={school},{ldap_base}"
+        guardian.props.update(guardian_props)
+        await guardian.save()
+        schedule_delete_user_dn(guardian.dn)
+        udm_student = await udm.get("users/user").get(student.dn)
+        udm_student.props.ucsschoolLegalGuardian = [guardian.dn]
+        udm_student.props.firstname = new_firstname
+        await udm_student.save()
+
+    def assert_guardians(expected: list[str]) -> None:
+        response = requests.get(f"{url_fragment}/users/{student.name}", headers=auth_header)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["firstname"] == new_firstname
+        assert [url.split("/")[-1] for url in data["legal_guardians"]] == expected
+
+    await retry_until_replicated(lambda: assert_guardians([]))
+
+    async with UDM(**udm_kwargs) as udm:
+        udm_guardian = await udm.get("users/user").get(guardian.dn)
+        udm_guardian.props.ucsschoolRole = [f"{role_legal_guardian}:school:{school}"]
+        await udm_guardian.save()
+
+    await retry_until_replicated(lambda: assert_guardians([guardian_props["username"]]))
+
+
+@pytest.mark.asyncio
 async def test_patch_email_null(
     auth_header,
     retry_http_502,

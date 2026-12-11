@@ -42,7 +42,7 @@ from kelvin_connector.sync import (
 )
 from pydantic import ValidationError
 from ucsschool_objects import ObjectType
-from ucsschool_objects.core.domain.errors import NotFound
+from ucsschool_objects.core.domain.errors import EntityNotFound
 from ucsschool_objects.core.domain.models import (
     UNLOADED,
     Group,
@@ -602,7 +602,7 @@ async def test_handle_user_create_ignores_roles_of_other_contexts(
     )
     mock_storage.schools.search.return_value = [make_school("testschool")]
     mock_storage.roles.search.return_value = [teacher, staff]
-    mock_storage.users.get.side_effect = NotFound("user", str(uid))
+    mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
     event = _user_create_event(
         uid,
         extra_props={
@@ -642,7 +642,7 @@ async def test_handle_user_create_happy_path(manager, mock_storage, mock_mapper)
     uid = uuid.uuid4()
     school = make_school("testschool")
     mock_storage.schools.search.return_value = [school]
-    mock_storage.users.get.side_effect = NotFound("user", str(uid))
+    mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
     event = _user_create_event(uid, extra_props={"ucsschoolLegalWard": ["uid=ward,dc=test"]})
 
     await manager.handle_user_create(event)
@@ -665,7 +665,7 @@ async def test_handle_user_create_primary_school_from_dn(manager, mock_storage, 
     school_a = make_school("schoola")
     school_b = make_school("schoolb")
     mock_storage.schools.search.return_value = [school_a, school_b]
-    mock_storage.users.get.side_effect = NotFound("user", str(uid))
+    mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
     event = _user_create_event(
         uid,
         extra_props={
@@ -720,7 +720,7 @@ async def test_handle_user_create_generates_record_uid_and_source_uid(
         ),
     )
 
-    mock_storage.users.get.side_effect = NotFound("user", str(uid))
+    mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
     await manager.handle_user_create(event)
 
     created = mock_storage.users.create.call_args[0][0]
@@ -958,7 +958,7 @@ async def test_handle_user_modify_creates_missing_user(manager, mock_storage, mo
     event was lost, the modify event repairs the gap by creating."""
     uid = uuid.uuid4()
     school = make_school("testschool")
-    mock_storage.users.get.side_effect = NotFound("User", str(uid))
+    mock_storage.users.get.side_effect = EntityNotFound("User", str(uid))
     mock_storage.schools.search.return_value = [school]
 
     event = _user_modify_event(uid)
@@ -1066,7 +1066,7 @@ async def test_handle_group_create_happy_path(manager, mock_storage, mock_mapper
     uid = uuid.uuid4()
     school = make_school("testschool")
     mock_storage.schools.search.return_value = [school]
-    mock_storage.groups.get.side_effect = NotFound("group", str(uid))
+    mock_storage.groups.get.side_effect = EntityNotFound("group", str(uid))
     event = _group_create_event(uid)
 
     await manager.handle_group_create(event)
@@ -1086,7 +1086,7 @@ async def test_handle_group_create_stores_description(manager, mock_storage, moc
     uid = uuid.uuid4()
     school = make_school("testschool")
     mock_storage.schools.search.return_value = [school]
-    mock_storage.groups.get.side_effect = NotFound("group", str(uid))
+    mock_storage.groups.get.side_effect = EntityNotFound("group", str(uid))
     event = _group_create_event(uid, extra_props={"description": "1a maths"})
 
     await manager.handle_group_create(event)
@@ -1108,7 +1108,7 @@ async def test_handle_group_create_skips_members_without_school_membership(
     dns = ["uid=present,dc=test", "uid=missing,dc=test"]
     mapping = {dns[0]: member.public_id, dns[1]: missing_uid}
     mock_storage.schools.search.return_value = [school]
-    mock_storage.groups.get.side_effect = NotFound("group", str(uid))
+    mock_storage.groups.get.side_effect = EntityNotFound("group", str(uid))
     mock_mapper.dns_to_public_ids.side_effect = lambda _type, ds: {
         d: mapping[d] for d in ds if d in mapping
     }
@@ -1170,7 +1170,7 @@ async def test_handle_group_modify_creates_missing_group(manager, mock_storage, 
     event was lost, the modify event repairs the gap by creating."""
     uid = uuid.uuid4()
     school = make_school("testschool")
-    mock_storage.groups.get.side_effect = NotFound("Group", str(uid))
+    mock_storage.groups.get.side_effect = EntityNotFound("Group", str(uid))
     mock_storage.schools.search.return_value = [school]
 
     event = _group_modify_event(uid)
@@ -1322,7 +1322,7 @@ def test_apply_group_changes_updates_name_and_email(manager):
 
 async def test_handle_school_create_happy_path(manager, mock_storage, mock_mapper):
     uid = uuid.uuid4()
-    mock_storage.schools.get.side_effect = NotFound("school", str(uid))
+    mock_storage.schools.get.side_effect = EntityNotFound("school", str(uid))
     event = _school_create_event(uid)
 
     await manager.handle_school_create(event)
@@ -1339,7 +1339,7 @@ async def test_handle_school_create_stores_share_file_servers(manager, mock_stor
     # The share file servers are carried by the OU event as DNs; the cache
     # stores the hostname, matching what v1 resolves via computer_dn2name.
     uid = uuid.uuid4()
-    mock_storage.schools.get.side_effect = NotFound("school", str(uid))
+    mock_storage.schools.get.side_effect = EntityNotFound("school", str(uid))
     event = _school_create_event(
         uid,
         extra_props={
@@ -1391,7 +1391,7 @@ async def test_handle_school_modify_creates_missing_school(manager, mock_storage
     """A modify event carries the full desired state — if the school's create
     event was lost, the modify event repairs the gap by creating."""
     uid = uuid.uuid4()
-    mock_storage.schools.get.side_effect = NotFound("School", str(uid))
+    mock_storage.schools.get.side_effect = EntityNotFound("School", str(uid))
 
     event = _school_modify_event(uid)
     await manager.handle_school_modify(event)
@@ -1493,7 +1493,7 @@ async def test_handle_group_create_preserves_member_roles(manager, mock_storage,
     role = make_role("testschool")
     mock_storage.schools.search.return_value = [school]
     mock_storage.roles.search.return_value = [role]
-    mock_storage.groups.get.side_effect = NotFound("group", str(uid))
+    mock_storage.groups.get.side_effect = EntityNotFound("group", str(uid))
     event = _group_create_event(
         uid,
         extra_props={"guardianMemberRoles": ["teacher:school:testschool"]},
@@ -1736,7 +1736,7 @@ async def test_handle_replace_deletes_old_and_modifies_new(
     modify: EventBase,
 ) -> None:
     objects = getattr(mock_storage, f"{kind}s")
-    objects.get.side_effect = NotFound(kind, str(_NEW_ID))
+    objects.get.side_effect = EntityNotFound(kind, str(_NEW_ID))
     await getattr(manager, f"handle_{kind}_replace")(delete, modify)
     objects.delete.assert_called_once_with(_OLD_ID)
     assert objects.get.call_args.args == (_NEW_ID,)
@@ -1744,7 +1744,7 @@ async def test_handle_replace_deletes_old_and_modifies_new(
 
 async def test_handle_user_delete_ignores_not_found(manager, mock_storage, mock_mapper):
     uid = uuid.uuid4()
-    mock_storage.users.delete.side_effect = NotFound("user", str(uid))
+    mock_storage.users.delete.side_effect = EntityNotFound("user", str(uid))
     event = _user_delete_event(uid)
     await manager.handle_user_delete(event)
     mock_storage.users.delete.assert_called_once_with(uid)
@@ -1752,7 +1752,7 @@ async def test_handle_user_delete_ignores_not_found(manager, mock_storage, mock_
 
 async def test_handle_group_delete_ignores_not_found(manager, mock_storage, mock_mapper):
     uid = uuid.uuid4()
-    mock_storage.groups.delete.side_effect = NotFound("group", str(uid))
+    mock_storage.groups.delete.side_effect = EntityNotFound("group", str(uid))
     event = _group_delete_event(uid)
     await manager.handle_group_delete(event)
     mock_storage.groups.delete.assert_called_once_with(uid)
@@ -1760,7 +1760,7 @@ async def test_handle_group_delete_ignores_not_found(manager, mock_storage, mock
 
 async def test_handle_school_delete_ignores_not_found(manager, mock_storage, mock_mapper):
     uid = uuid.uuid4()
-    mock_storage.schools.delete.side_effect = NotFound("school", str(uid))
+    mock_storage.schools.delete.side_effect = EntityNotFound("school", str(uid))
     event = _school_delete_event(uid)
     await manager.handle_school_delete(event)
     mock_storage.schools.delete.assert_called_once_with(uid)

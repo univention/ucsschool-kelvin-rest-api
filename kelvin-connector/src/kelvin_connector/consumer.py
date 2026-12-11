@@ -16,6 +16,7 @@ from provisioning_consumer_lib import (
 from provisioning_consumer_lib.consumer import Metadata, QueryEventObject
 from pydantic import ValidationError
 from typing_extensions import override
+from ucsschool_objects import ReferenceNotFound
 
 from kelvin_connector.models import (
     DeletePayload,
@@ -520,8 +521,19 @@ class KelvinConsumerModule(ConsumerModule):
             )
             await self._acknowledge_event(event)
             return
-        except Exception:
+        except Exception as exc:
             num_delivered = event["num_delivered"]
+            if num_delivered < self.max_deliveries and isinstance(exc, ReferenceNotFound):
+                self.logger.info(
+                    "Event {} references an object or school membership that was removed "
+                    + "during the sync ({}); failed on delivery {}/{}, crashing without "
+                    + "acknowledgement, the redelivery skips the reference.",
+                    seq_num,
+                    exc,
+                    num_delivered,
+                    self.max_deliveries,
+                )
+                raise
             if num_delivered < self.max_deliveries:
                 self.logger.error(
                     "Event {} failed on delivery {}/{}; "

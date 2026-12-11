@@ -12,7 +12,14 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
-from ucsschool_objects import Group, NotFound, Role, UnsupportedOperation, User
+from ucsschool_objects import (
+    EntityNotFound,
+    Group,
+    ReferenceNotFound,
+    Role,
+    UnsupportedOperation,
+    User,
+)
 from ucsschool_objects.core.adapters.sqlalchemy import (
     SQLAlchemyGroupManager,
     SQLAlchemySchoolManager,
@@ -330,7 +337,7 @@ async def test_school_manager_modify_not_found_raises(
 ) -> None:
     manager = SQLAlchemySchoolManager(db_session)
     missing_id = uuid.uuid4()
-    with pytest.raises(NotFound):
+    with pytest.raises(EntityNotFound):
         await manager.modify(
             missing_id,
             [{"op": "replace", "path": "/name", "value": "x"}],
@@ -419,6 +426,31 @@ async def test_group_manager_modify_members(
 
     loaded = await _load_group_full(db_session, group.public_id)
     assert any(m.id == membership.id for m in loaded.members)
+
+
+@pytest.mark.asyncio
+async def test_group_manager_modify_member_without_school_membership_raises(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+    user_factory: AsyncUserFactory,
+    school_factory: AsyncSchoolFactory,
+) -> None:
+    school = await school_factory()
+    group = await group_factory(school=school)
+    user = await user_factory()
+
+    group_domain = to_group(await _load_group_full(db_session, group.public_id))
+    dst = copy.copy(group_domain)
+    dst.members = {to_user(user)}
+    ops = _create_patch(group_domain, dst)
+    manager = SQLAlchemyGroupManager(db_session)
+
+    with pytest.raises(ReferenceNotFound) as exc_info:
+        await manager.modify(group.public_id, ops)
+    assert (exc_info.value.object_type, exc_info.value.public_id) == (
+        "SchoolMembership",
+        f"user={user.public_id}, school={school.public_id}",
+    )
 
 
 @pytest.mark.asyncio
@@ -641,11 +673,27 @@ async def test_group_manager_modify_roles_not_found_raises(
     group = await group_factory()
     fake_uuid = str(uuid.uuid4())
     manager = SQLAlchemyGroupManager(db_session)
-    with pytest.raises(NotFound):
+    with pytest.raises(ReferenceNotFound):
         await manager.modify(
             group.public_id,
             [{"op": "replace", "path": "/roles", "value": [{"public_id": fake_uuid}]}],
         )
+
+
+@pytest.mark.asyncio
+async def test_group_manager_modify_school_not_found_raises(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+) -> None:
+    group = await group_factory()
+    fake_uuid = str(uuid.uuid4())
+    manager = SQLAlchemyGroupManager(db_session)
+    with pytest.raises(ReferenceNotFound) as exc_info:
+        await manager.modify(
+            group.public_id,
+            [{"op": "replace", "path": "/school", "value": {"public_id": fake_uuid}}],
+        )
+    assert (exc_info.value.object_type, exc_info.value.public_id) == ("School", fake_uuid)
 
 
 @pytest.mark.asyncio
@@ -676,7 +724,7 @@ async def test_group_manager_modify_not_found_raises(
 ) -> None:
     manager = SQLAlchemyGroupManager(db_session)
     missing_id = uuid.uuid4()
-    with pytest.raises(NotFound):
+    with pytest.raises(EntityNotFound):
         await manager.modify(
             missing_id,
             [{"op": "replace", "path": "/name", "value": "x"}],
@@ -768,7 +816,7 @@ async def test_user_manager_modify_not_found_raises(
 ) -> None:
     manager = SQLAlchemyUserManager(db_session)
     missing_id = uuid.uuid4()
-    with pytest.raises(NotFound):
+    with pytest.raises(EntityNotFound):
         await manager.modify(
             missing_id,
             [{"op": "replace", "path": "/name", "value": "x"}],
@@ -1347,6 +1395,24 @@ async def test_user_manager_modify_add_legal_relation_via_track_changes(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("relation", ["legal_guardians", "legal_wards"])
+async def test_user_manager_modify_legal_relation_not_found_raises(
+    db_session: AsyncSession,
+    user_factory: AsyncUserFactory,
+    relation: str,
+) -> None:
+    user = await user_factory()
+    fake_uuid = str(uuid.uuid4())
+    manager = SQLAlchemyUserManager(db_session)
+    with pytest.raises(ReferenceNotFound) as exc_info:
+        await manager.modify(
+            user.public_id,
+            [{"op": "replace", "path": f"/{relation}", "value": [{"public_id": fake_uuid}]}],
+        )
+    assert (exc_info.value.object_type, exc_info.value.public_id) == ("User", fake_uuid)
+
+
+@pytest.mark.asyncio
 async def test_user_manager_modify_legal_wards_deep_attribute_raises(
     db_session: AsyncSession,
     user_factory: AsyncUserFactory,
@@ -1508,7 +1574,7 @@ async def test_school_manager_delete_not_found_raises(
 ) -> None:
     manager = SQLAlchemySchoolManager(db_session)
     missing_id = uuid.uuid4()
-    with pytest.raises(NotFound):
+    with pytest.raises(EntityNotFound):
         await manager.delete(missing_id)
 
 
@@ -1531,7 +1597,7 @@ async def test_group_manager_delete_not_found_raises(
 ) -> None:
     manager = SQLAlchemyGroupManager(db_session)
     missing_id = uuid.uuid4()
-    with pytest.raises(NotFound):
+    with pytest.raises(EntityNotFound):
         await manager.delete(missing_id)
 
 
@@ -1554,5 +1620,5 @@ async def test_user_manager_delete_not_found_raises(
 ) -> None:
     manager = SQLAlchemyUserManager(db_session)
     missing_id = uuid.uuid4()
-    with pytest.raises(NotFound):
+    with pytest.raises(EntityNotFound):
         await manager.delete(missing_id)

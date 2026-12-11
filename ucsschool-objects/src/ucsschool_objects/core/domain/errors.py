@@ -208,8 +208,8 @@ class UnsupportedOperation(CorelibError):
     """Raised when a caller requests unsupported read/search behavior."""
 
 
-class NotFound(CorelibError):
-    """Raised when a requested object is not found."""
+class _NotFound(CorelibError):
+    """Shared fields of the not-found errors; private so callers must pick one of the two."""
 
     object_type: str
     public_id: str
@@ -218,3 +218,11 @@ class NotFound(CorelibError):
         self.object_type = object_type
         self.public_id = public_id
         super().__init__(f"{object_type} with public_id={public_id!r} was not found.")
+
+
+class EntityNotFound(_NotFound):
+    """Raised when the object addressed by public_id does not exist."""
+
+
+class ReferenceNotFound(_NotFound):
+    """Raised when an object written by create/modify references one that does not exist."""

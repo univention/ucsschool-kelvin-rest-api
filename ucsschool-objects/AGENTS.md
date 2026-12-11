@@ -118,7 +118,7 @@ The only way to request loading is `LoadSpec` passed to a manager method.
 
 ### Errors
 Adapters raise the **domain's** exceptions
-(`NotFound`, `InvalidFilter`, `UnsupportedFilterField`, …),
+(`EntityNotFound`, `ReferenceNotFound`, `InvalidFilter`, `UnsupportedFilterField`, …),
 never raw SQLAlchemy or psycopg errors.
 All inherit from `CorelibError`.
 Constructors store context attributes (`field`, `operator`, `value`) before `super().__init__(message)`.

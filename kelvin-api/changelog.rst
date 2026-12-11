@@ -86,6 +86,14 @@ v5.1.0 (TBD)
   the Kelvin DB kept its members linked to their membership in the old school,
   or dropped them if the same change also changed the members.
   The members are now linked to their membership in the new school (Issue #224).
+* Internal (version 2 API only): The library that stores objects in the Kelvin DB
+  distinguishes an object that doesn't exist
+  from a missing object that a stored object refers to.
+  Changing a group now fails, as creating one already did,
+  if a member has no membership in the group's school.
+  If an object is removed while the Kelvin Connector synchronizes a change that refers to it,
+  the connector logs this at the level ``INFO`` instead of ``ERROR``
+  and synchronizes the change again without the removed object (Issue #224).
 
 v5.0.0 (2026-11-12)
 -------------------

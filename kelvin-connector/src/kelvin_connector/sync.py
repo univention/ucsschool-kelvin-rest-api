@@ -13,12 +13,12 @@ from ucsschool_objects import (
     UNLOADED,
     And,
     DNIDMapper,
+    EntityNotFound,
     Filter,
     Group,
     KelvinStorageSession,
     KelvinStorageSessionFactory,
     LoadSpec,
-    NotFound,
     ObjectType,
     Operator,
     Or,
@@ -263,7 +263,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         events, and a group event can reference a member before that row
         exists — through event ordering, or because the user's event was
         lost. Linking such a member would fail the whole group sync with
-        NotFound, so drop the member with a warning instead: the link is
+        ReferenceNotFound, so drop the member with a log message instead: the link is
         established by the member's own event, which carries the group DN.
         """
         known_ids = await self._dns_to_known_ids(mapper, ObjectType.USER, dns, "Member")
@@ -475,7 +475,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             # Load all fields: the object is the change-detection baseline, and
             # unloaded fields would diff as changed against the event values.
             current_user = await storage.users.get(public_id, load=LoadSpec.from_model(User))
-        except NotFound:
+        except EntityNotFound:
             await storage.users.create(
                 User(
                     public_id=public_id,
@@ -527,7 +527,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         public_id = event.old.properties.univentionObjectIdentifier
         try:
             await storage.users.delete(public_id)
-        except NotFound:
+        except EntityNotFound:
             logger.info(
                 "User {!r} not found on delete event, ignoring (public_id={})",
                 event.old.properties.username,
@@ -544,7 +544,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         logger.debug("Updating user {!r} (public_id={})", user_props.username, public_id)
         try:
             current_user = await storage.users.get(public_id, load=LoadSpec.from_model(User))
-        except NotFound:
+        except EntityNotFound:
             # The user's create event was lost or dropped — the modify event
             # carries the full desired state, so repair the gap by creating.
             logger.warning(
@@ -699,7 +699,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         public_id = group_props.univentionObjectIdentifier
         try:
             current_group = await storage.groups.get(public_id, load=LoadSpec.from_model(Group))
-        except NotFound:
+        except EntityNotFound:
             logger.debug("Creating group {!r} (public_id={})", group_props.name, public_id)
             await storage.groups.create(
                 Group(
@@ -771,7 +771,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         public_id = event.old.properties.univentionObjectIdentifier
         try:
             await storage.groups.delete(public_id)
-        except NotFound:
+        except EntityNotFound:
             logger.info(
                 "Group {!r} not found on delete event, ignoring (public_id={})",
                 event.old.properties.name,
@@ -788,7 +788,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         logger.debug("Updating group {!r} (public_id={})", group_props.name, public_id)
         try:
             current_group = await storage.groups.get(public_id, load=LoadSpec.from_model(Group))
-        except NotFound:
+        except EntityNotFound:
             # The group's create event was lost or dropped — the modify event
             # carries the full desired state, so repair the gap by creating.
             logger.warning(
@@ -943,7 +943,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         )
         try:
             current_school = await storage.schools.get(public_id)
-        except NotFound:
+        except EntityNotFound:
             await storage.schools.create(school)
             await mapper.set_mapping(ObjectType.SCHOOL, event.new.dn, public_id)
             logger.info("School {!r} created (public_id={})", school_props.name, public_id)
@@ -984,7 +984,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         public_id = event.old.properties.univentionObjectIdentifier
         try:
             await storage.schools.delete(public_id)
-        except NotFound:
+        except EntityNotFound:
             logger.info(
                 "School {!r} not found on delete event, ignoring (public_id={})",
                 event.old.properties.name,
@@ -1001,7 +1001,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         logger.debug("Updating school {!r} (public_id={})", school_props.name, public_id)
         try:
             current_school = await storage.schools.get(public_id)
-        except NotFound:
+        except EntityNotFound:
             # The school's create event was lost or dropped — the modify event
             # carries the full desired state, so repair the gap by creating.
             logger.warning(

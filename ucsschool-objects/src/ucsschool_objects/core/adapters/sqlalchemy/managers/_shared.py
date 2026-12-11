@@ -13,7 +13,7 @@ from sqlalchemy.orm.attributes import InstrumentedAttribute
 from sqlalchemy.sql.base import ExecutableOption
 
 from ucsschool_objects.core.adapters.sqlalchemy.query_schema import FieldColumn
-from ucsschool_objects.core.domain.errors import NotFound
+from ucsschool_objects.core.domain.errors import ReferenceNotFound
 from ucsschool_objects.core.domain.json import PatchDict, to_json
 from ucsschool_objects.core.domain.load_spec import LoadSpec
 from ucsschool_objects.core.domain.models import (
@@ -102,7 +102,7 @@ async def sync_collection(
 ) -> None:
     """Sync a collection relationship based on public_id list comparison.
 
-    Raises NotFound if any requested public_id has no matching row.
+    Raises ReferenceNotFound if any requested public_id has no matching row.
     """
     current_ids = extract_public_ids(current_list)
     patched_ids = extract_public_ids(patched_list)
@@ -141,10 +141,9 @@ async def sync_scalar_relation(
         set_relation(None)
         return
 
-    public_id = next(iter(ids))
-    public_id_column = _public_id_column(target_model)
-    result = await session.execute(select(target_model).where(public_id_column == public_id))
-    set_relation(result.scalar_one())
+    set_relation(
+        await fetch_one_by_public_id(session, target_model, next(iter(ids)), target_model.__name__)
+    )
 
 
 async def fetch_one_by_public_id(
@@ -153,13 +152,13 @@ async def fetch_one_by_public_id(
     public_id: UUID,
     object_type: str,
 ) -> TModel:
-    """Fetch a single ORM object by public_id. Raises NotFound if absent."""
+    """Fetch a referenced ORM object by public_id. Raises ReferenceNotFound if absent."""
     public_id_column = _public_id_column(model_class)
     result = (
         await session.execute(select(model_class).where(public_id_column == public_id))
     ).scalar_one_or_none()
     if result is None:
-        raise NotFound(object_type=object_type, public_id=str(public_id))
+        raise ReferenceNotFound(object_type=object_type, public_id=str(public_id))
     return result
 
 
@@ -169,9 +168,9 @@ async def bulk_fetch_by_public_id(
     public_ids: Sequence[UUID],
     object_type: str,
 ) -> dict[UUID, TModel]:
-    """Fetch multiple ORM objects via a single IN query keyed by public_id.
+    """Fetch referenced ORM objects via a single IN query keyed by public_id.
 
-    Raises NotFound if any requested public_id has no matching row.
+    Raises ReferenceNotFound if any requested public_id has no matching row.
     """
     if not public_ids:
         return {}
@@ -189,7 +188,7 @@ async def bulk_fetch_by_public_id(
     by_id: dict[UUID, TModel] = {public_id: model for model, public_id in rows}
     missing = set(unique_ids) - by_id.keys()
     if missing:
-        raise NotFound(object_type=object_type, public_id=str(next(iter(missing))))
+        raise ReferenceNotFound(object_type=object_type, public_id=str(next(iter(missing))))
     return by_id
 
 

@@ -25,7 +25,7 @@ from ucsschool_objects import (
     UNLOADED,
     UNSET,
     Group,
-    NotFound,
+    ReferenceNotFound,
     Role,
     School,
     SchoolMembership,
@@ -462,7 +462,7 @@ async def _setup_group_create_missing_roles(
             school=_build_school_reference(school_model.public_id, name=school_model.name),
             email=None,
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -493,7 +493,7 @@ async def _setup_group_create_missing_school(
             school=_build_school_reference(uuid.uuid4(), name="ghost-school"),
             email=None,
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -525,7 +525,7 @@ async def _setup_group_create_missing_role(
             school=_build_school_reference(school_model.public_id, name=school_model.name),
             email=None,
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -557,7 +557,7 @@ async def _setup_group_create_missing_sender_user(
             school=_build_school_reference(school_model.public_id, name=school_model.name),
             email=None,
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -591,7 +591,7 @@ async def _setup_group_create_missing_sender_group(
             school=_build_school_reference(school_model.public_id, name=school_model.name),
             email=None,
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -764,7 +764,7 @@ async def _setup_group_create_missing_member_membership(
             school=_build_school_reference(school_model.public_id, name=school_model.name),
             email=None,
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -1070,7 +1070,7 @@ async def _setup_user_create_missing_school(
             legal_wards=set(),
             legal_guardians=set(),
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -1101,7 +1101,7 @@ async def _setup_user_create_missing_role(
             legal_wards=set(),
             legal_guardians=set(),
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 
@@ -1131,7 +1131,7 @@ async def _setup_user_create_missing_ward(
             legal_wards=set({_build_user_reference(uuid.uuid4(), name="ghost-ward")}),
             legal_guardians=set(),
         ),
-        expected_exception=NotFound,
+        expected_exception=ReferenceNotFound,
     )
 
 

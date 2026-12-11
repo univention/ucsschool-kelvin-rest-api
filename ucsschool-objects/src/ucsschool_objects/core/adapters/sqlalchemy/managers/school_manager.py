@@ -23,7 +23,7 @@ from ucsschool_objects.core.adapters.sqlalchemy.query_schema import (
     JoinSpec,
     compose_field_map,
 )
-from ucsschool_objects.core.domain.errors import NotFound
+from ucsschool_objects.core.domain.errors import EntityNotFound
 from ucsschool_objects.core.domain.load_spec import LoadSpec
 from ucsschool_objects.core.domain.models import School
 from ucsschool_objects.core.domain.ports.manager import JSONPathOperation, Manager
@@ -91,7 +91,7 @@ class SQLAlchemySchoolManager(Manager[School]):
         )
         result = (await self._session.execute(stmt)).scalar_one_or_none()
         if result is None:
-            raise NotFound(object_type="School", public_id=str(public_id))
+            raise EntityNotFound(object_type="School", public_id=str(public_id))
         return to_school(result)
 
     async def search(
@@ -156,7 +156,7 @@ class SQLAlchemySchoolManager(Manager[School]):
         stmt = select(SchoolModel).where(SchoolModel.public_id == public_id)
         result = (await self._session.execute(stmt)).scalar_one_or_none()
         if result is None:
-            raise NotFound(object_type="School", public_id=str(public_id))
+            raise EntityNotFound(object_type="School", public_id=str(public_id))
 
         current_domain = to_school(result)
         patched = apply_patch(operations=operations, current_domain_obj=current_domain)
@@ -167,4 +167,4 @@ class SQLAlchemySchoolManager(Manager[School]):
         stmt = delete(SchoolModel).where(SchoolModel.public_id == public_id)
         result = cast(CursorResult[None], await self._session.execute(stmt))
         if result.rowcount == 0:
-            raise NotFound(object_type="School", public_id=str(public_id))
+            raise EntityNotFound(object_type="School", public_id=str(public_id))

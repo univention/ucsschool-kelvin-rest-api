@@ -17,7 +17,7 @@ from ucsschool_objects.core.adapters.sqlalchemy.query_schema import (
     JoinSpec,
     compose_field_map,
 )
-from ucsschool_objects.core.domain.errors import NotFound
+from ucsschool_objects.core.domain.errors import EntityNotFound
 from ucsschool_objects.core.domain.load_spec import LoadSpec
 from ucsschool_objects.core.domain.models import Role
 from ucsschool_objects.core.domain.ports.manager import JSONPathOperation, Manager
@@ -64,7 +64,7 @@ class SQLAlchemyRoleManager(Manager[Role]):
         )
         result = (await self._session.execute(stmt)).scalar_one_or_none()
         if result is None:
-            raise NotFound(object_type="Role", public_id=str(public_id))
+            raise EntityNotFound(object_type="Role", public_id=str(public_id))
         return to_role(result)
 
     async def search(

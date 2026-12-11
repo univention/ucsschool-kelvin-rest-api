@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
+from ucsschool_objects import ReferenceNotFound
 from ucsschool_objects.core.adapters.sqlalchemy import (
     build_kelvin_storage_session_factory,
     sqlalchemy_mapper_factory,
@@ -551,13 +552,29 @@ async def test_consumer_crashes_without_ack_while_deliveries_left(consumer, even
     consumer._acknowledge_event.assert_not_called()
 
 
-async def test_consumer_drops_event_after_delivery_budget_is_exhausted(consumer, event_handler):
+async def test_consumer_logs_reference_not_found_at_info_level(consumer, event_handler):
+    event_handler.handle_event.side_effect = ReferenceNotFound(object_type="User", public_id="x")
+    consumer._fetch_event.return_value = _queue_event(num_delivered=1)
+    consumer.logger = MagicMock()
+
+    with pytest.raises(ReferenceNotFound):
+        await consumer.process_one_event()
+
+    consumer.logger.info.assert_called_once()
+    consumer.logger.error.assert_not_called()
+    consumer._acknowledge_event.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError("boom"), ReferenceNotFound(object_type="User", public_id="x")]
+)
+async def test_consumer_drops_event_after_delivery_budget_is_exhausted(consumer, event_handler, error):
     """A poison event is ejected: acknowledged so it is not redelivered, but
     the process still crashes to restart with a clean state."""
-    event_handler.handle_event.side_effect = RuntimeError("boom")
+    event_handler.handle_event.side_effect = error
     consumer._fetch_event.return_value = _queue_event(num_delivered=3)
 
-    with pytest.raises(RuntimeError, match="boom"):
+    with pytest.raises(type(error)):
         await consumer.process_one_event()
 
     consumer._acknowledge_event.assert_called_once()

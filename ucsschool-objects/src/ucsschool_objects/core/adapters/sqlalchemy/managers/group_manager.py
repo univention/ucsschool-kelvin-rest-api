@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from ucsschool_objects.core.adapters.sqlalchemy.managers._shared import (
     PublicIdInput,
     apply_patch,
+    bulk_fetch_by_public_id,
     extract_public_ids,
     load_requested_scalar_attributes,
     role_scalar_columns,
@@ -26,6 +27,7 @@ from ucsschool_objects.core.adapters.sqlalchemy.mappers.to_domain import (
 )
 from ucsschool_objects.core.adapters.sqlalchemy.mappers.to_orm import (
     resolve_group_create_relations,
+    resolve_group_member_memberships,
     to_group_model,
 )
 from ucsschool_objects.core.adapters.sqlalchemy.query_filter import apply_search_query, apply_sort
@@ -36,7 +38,10 @@ from ucsschool_objects.core.adapters.sqlalchemy.query_schema import (
     compose_field_map,
     get_exposed_fields,
 )
-from ucsschool_objects.core.domain.errors import NotFound, UnsupportedOperation
+from ucsschool_objects.core.domain.errors import (
+    EntityNotFound,
+    UnsupportedOperation,
+)
 from ucsschool_objects.core.domain.json import PatchDict, to_json
 from ucsschool_objects.core.domain.load_spec import LoadSpec
 from ucsschool_objects.core.domain.models import Group
@@ -69,20 +74,8 @@ async def _sync_group_members(
     patched_ids = extract_public_ids(patched_members)
     if current_ids == patched_ids and all(m.school_id == model.school.id for m in model.members):
         return
-
-    if patched_ids:
-        stmt = (
-            select(SchoolMembershipModel)
-            .join(UserModel)
-            .where(
-                UserModel.public_id.in_(patched_ids),
-                SchoolMembershipModel.school_id == model.school.id,
-            )
-        )
-        members_result = await session.execute(stmt)
-        model.members = list(members_result.scalars())
-    else:
-        model.members = []
+    users = await bulk_fetch_by_public_id(session, UserModel, list(patched_ids), "User")
+    model.members = await resolve_group_member_memberships(session, users, model.school)
 
 
 async def _apply_group_patch(
@@ -272,7 +265,7 @@ class SQLAlchemyGroupManager(Manager[Group]):
             )
         result = (await self._session.execute(stmt)).scalar_one_or_none()
         if result is None:
-            raise NotFound(object_type="Group", public_id=str(public_id))
+            raise EntityNotFound(object_type="Group", public_id=str(public_id))
         return to_group(result)
 
     async def search(
@@ -369,7 +362,7 @@ class SQLAlchemyGroupManager(Manager[Group]):
         stmt = self._modify_query(public_id)
         result = (await self._session.execute(stmt)).scalar_one_or_none()
         if result is None:
-            raise NotFound(object_type="Group", public_id=str(public_id))
+            raise EntityNotFound(object_type="Group", public_id=str(public_id))
 
         current_domain = to_group(result)
         patched = apply_patch(operations=operations, current_domain_obj=current_domain)
@@ -382,4 +375,4 @@ class SQLAlchemyGroupManager(Manager[Group]):
         stmt = delete(GroupModel).where(GroupModel.public_id == public_id)
         result = cast(CursorResult[None], await self._session.execute(stmt))
         if result.rowcount == 0:
-            raise NotFound(object_type="Group", public_id=str(public_id))
+            raise EntityNotFound(object_type="Group", public_id=str(public_id))
