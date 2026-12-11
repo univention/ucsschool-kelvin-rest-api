@@ -87,6 +87,11 @@ v5.1.0 (TBD)
   The version 2 API also accepts every other combination
   and returns an empty list for a combination that no user can have.
   An unknown role is rejected with the status code ``422``.
+* Improved (version 2 API only): The library that stores objects in the Kelvin DB
+  links the members of a group to their membership in the group's new school
+  when a change sets another school for the group.
+  The Kelvin REST API doesn't allow changing the school of a group,
+  so this only guards against changes made outside UCS@school (Issue #224).
 
 v5.0.0 (2026-11-12)
 -------------------

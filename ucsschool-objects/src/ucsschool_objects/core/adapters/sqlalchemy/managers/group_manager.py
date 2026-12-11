@@ -67,7 +67,7 @@ async def _sync_group_members(
 ) -> None:
     current_ids = extract_public_ids(current_members)
     patched_ids = extract_public_ids(patched_members)
-    if current_ids == patched_ids:
+    if current_ids == patched_ids and all(m.school_id == model.school.id for m in model.members):
         return
 
     if patched_ids:
@@ -76,7 +76,7 @@ async def _sync_group_members(
             .join(UserModel)
             .where(
                 UserModel.public_id.in_(patched_ids),
-                SchoolMembershipModel.school_id == model.school_id,
+                SchoolMembershipModel.school_id == model.school.id,
             )
         )
         members_result = await session.execute(stmt)
@@ -107,6 +107,15 @@ async def _apply_group_patch(
         RoleModel,
         lambda values: setattr(model, "member_roles", values),
     )
+    await sync_scalar_relation(
+        session,
+        "Group",
+        "school",
+        cast(PublicIdInput | None, patched["school"]),
+        cast(PublicIdInput | None, current["school"]),
+        SchoolModel,
+        lambda value: setattr(model, "school", cast(SchoolModel, value)),
+    )
     await _sync_group_members(
         session,
         model,
@@ -133,15 +142,6 @@ async def _apply_group_patch(
         cast(list[PublicIdInput], current["roles"]),
         RoleModel,
         lambda values: setattr(model, "roles", values),
-    )
-    await sync_scalar_relation(
-        session,
-        "Group",
-        "school",
-        cast(PublicIdInput | None, patched["school"]),
-        cast(PublicIdInput | None, current["school"]),
-        SchoolModel,
-        lambda value: setattr(model, "school", cast(SchoolModel, value)),
     )
 
 
