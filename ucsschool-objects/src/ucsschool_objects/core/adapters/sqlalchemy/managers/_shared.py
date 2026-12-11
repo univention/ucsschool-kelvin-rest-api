@@ -170,7 +170,7 @@ async def bulk_fetch_by_public_id(
 ) -> dict[UUID, TModel]:
     """Fetch referenced ORM objects via a single IN query keyed by public_id.
 
-    Raises ReferenceNotFound if any requested public_id has no matching row.
+    Raises ReferenceNotFound, naming every requested public_id that has no matching row.
     """
     if not public_ids:
         return {}
@@ -188,7 +188,7 @@ async def bulk_fetch_by_public_id(
     by_id: dict[UUID, TModel] = {public_id: model for model, public_id in rows}
     missing = set(unique_ids) - by_id.keys()
     if missing:
-        raise ReferenceNotFound(object_type=object_type, public_id=str(next(iter(missing))))
+        raise ReferenceNotFound(object_type, *sorted(map(str, missing)))
     return by_id
 
 

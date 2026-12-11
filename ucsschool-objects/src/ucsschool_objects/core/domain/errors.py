@@ -214,15 +214,36 @@ class _NotFound(CorelibError):
     object_type: str
     public_id: str
 
-    def __init__(self, object_type: str, public_id: str) -> None:
+    def __init__(self, object_type: str, public_id: str, message: str) -> None:
         self.object_type = object_type
         self.public_id = public_id
-        super().__init__(f"{object_type} with public_id={public_id!r} was not found.")
+        super().__init__(message)
 
 
 class EntityNotFound(_NotFound):
     """Raised when the object addressed by public_id does not exist."""
 
+    def __init__(self, object_type: str, public_id: str) -> None:
+        super().__init__(
+            object_type, public_id, f"{object_type} with public_id={public_id!r} was not found."
+        )
+
 
 class ReferenceNotFound(_NotFound):
-    """Raised when an object written by create/modify references one that does not exist."""
+    """Raised when an object written by create/modify references ones that do not exist.
+
+    ``public_ids`` holds every missing reference, ``public_id`` the first of them.
+    """
+
+    public_ids: tuple[str, ...]
+
+    def __init__(self, object_type: str, public_id: str, *more_public_ids: str) -> None:
+        self.public_ids = (public_id, *more_public_ids)
+        if more_public_ids:
+            message = (
+                f"Referenced {object_type} objects with public_ids={list(self.public_ids)!r}"
+                " do not exist."
+            )
+        else:
+            message = f"Referenced {object_type} with public_id={public_id!r} does not exist."
+        super().__init__(object_type, public_id, message)

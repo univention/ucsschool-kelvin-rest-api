@@ -470,6 +470,31 @@ async def test_group_manager_modify_unknown_member_raises(
 
 
 @pytest.mark.asyncio
+async def test_group_manager_modify_unknown_members_raises_with_all_missing_ids(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+) -> None:
+    group = await group_factory()
+    fake_uuids = sorted(str(uuid.uuid4()) for _ in range(3))
+    manager = SQLAlchemyGroupManager(db_session)
+    with pytest.raises(ReferenceNotFound) as exc_info:
+        await manager.modify(
+            group.public_id,
+            [
+                {
+                    "op": "replace",
+                    "path": "/members",
+                    "value": [{"public_id": fake_uuid} for fake_uuid in reversed(fake_uuids)],
+                }
+            ],
+        )
+    assert (exc_info.value.public_id, exc_info.value.public_ids) == (
+        fake_uuids[0],
+        tuple(fake_uuids),
+    )
+
+
+@pytest.mark.asyncio
 async def test_group_manager_modify_school_and_members_links_new_school_memberships(
     db_session: AsyncSession,
     group_factory: AsyncGroupFactory,
