@@ -27,6 +27,7 @@
       "versioningTemplate": "regex:^(?<major>\\d)(?<minor>\\d)(?<patch>\\d+)$"
     }
   ],
+  "ignorePaths": [],
   "packageRules": [
     {
       "description": "Generated from uv.lock by the uv-export pre-commit hook",
