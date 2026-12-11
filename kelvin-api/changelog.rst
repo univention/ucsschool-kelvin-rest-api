@@ -83,6 +83,8 @@ and values of these variables that are set inside the container with ``ucr set``
   the Kelvin DB kept its members linked to their membership in the old school,
   or dropped them if the same change also changed the members.
   The members are now linked to their membership in the new school (Issue #224).
+  Members of a group that moved before the update are corrected with their next change.
+  To correct all of them at once, synchronize all objects again as described in :ref:`configuration-provisioning-resync`.
 * Internal (version 2 API only): The library that stores objects in the Kelvin DB
   distinguishes an object that doesn't exist
   from a missing object that a stored object refers to.

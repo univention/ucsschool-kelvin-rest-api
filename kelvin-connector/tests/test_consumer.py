@@ -483,6 +483,64 @@ async def test_handle_remove_host_group(handler, sync_manager):
     sync_manager.handle_group_delete.assert_not_called()
 
 
+# ── Group moved to another school against real storage ───────────────────────
+
+
+@pytest.fixture
+async def sqlite_engine():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
+    event.listen(engine.sync_engine, "connect", _enable_foreign_keys)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    yield engine
+    await engine.dispose()
+
+
+async def test_user_event_relinks_member_of_group_moved_to_other_school(sqlite_engine) -> None:
+    """A group moved by an earlier version kept its members linked to their old school."""
+    handler = KelvinConnectorEventHandler(
+        SynchronizationManager(
+            storage_factory=build_kelvin_storage_session_factory(sqlite_engine),
+            mapper_factory=sqlalchemy_mapper_factory,
+        ),
+        MagicMock(),
+    )
+    old_school = _school_payload()
+    new_school = _school_payload()
+    new_school["dn"] = "ou=otherschool,dc=test"
+    new_school["properties"] |= {"name": "otherschool", "displayName": "otherschool Display"}
+    for school in (old_school, new_school):
+        await handler.handle_event(_school_event(None, school))
+    group = _group_payload()
+    group_event = _queue_event(body={"old": None, "new": group})
+    group_event["topic"] = "groups/group"
+    await handler.handle_event(group_event)
+    user = _user_payload()
+    user["properties"] |= {
+        "school": ["testschool", "otherschool"],
+        "ucsschoolRole": ["student:school:testschool", "student:school:otherschool"],
+        "groups": [group["dn"]],
+    }
+    await handler.handle_event(_queue_event(body={"old": None, "new": user}))
+
+    linked_school = text(
+        "SELECT school.name FROM group_member_association"
+        " JOIN school_membership ON school_membership.id = school_membership_id"
+        " JOIN school ON school.id = school_membership.school_id"
+    )
+    async with sqlite_engine.begin() as connection:
+        await connection.execute(
+            text('UPDATE "group" SET school_id = (SELECT id FROM school WHERE name = :name)'),
+            {"name": "otherschool"},
+        )
+        assert (await connection.execute(linked_school)).scalars().all() == ["testschool"]
+
+    await handler.handle_event(_queue_event(body={"old": user, "new": user}))
+
+    async with sqlite_engine.connect() as connection:
+        assert (await connection.execute(linked_school)).scalars().all() == ["otherschool"]
+
+
 # ── KelvinConsumerModule delivery policy ──────────────────────────────────────
 
 
