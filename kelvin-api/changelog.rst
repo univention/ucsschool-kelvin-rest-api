@@ -85,12 +85,12 @@ and values of these variables that are set inside the container with ``ucr set``
   The members are now linked to their membership in the new school (Issue #224).
   Members of a group that moved before the update are corrected with their next change.
   To correct all of them at once, synchronize all objects again as described in :ref:`configuration-provisioning-resync`.
-* Internal (version 2 API only): The library that stores objects in the Kelvin DB
+* Changed (version 2 API only): The library that stores objects in the Kelvin DB
   distinguishes an object that doesn't exist
   from a missing object that a stored object refers to.
   Changing a group now fails, as creating one already did,
   if a member has no membership in the group's school.
-  If an object is removed while the Kelvin Connector synchronizes a change that refers to it,
+  If an object is removed while the Kelvin connector synchronizes a change that refers to it,
   the connector logs this at the level ``INFO`` instead of ``ERROR``
   and synchronizes the change again without the removed object (Issue #224).
 
