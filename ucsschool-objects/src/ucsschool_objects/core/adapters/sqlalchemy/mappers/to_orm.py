@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.orm import raiseload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from ucsschool_objects.core.adapters.sqlalchemy.managers._shared import (
     bulk_fetch_by_public_id,
@@ -254,6 +256,12 @@ async def resolve_group_member_memberships(
     users_by_public_id: dict[UUID, UserModel],
     school_model: SchoolModel,
 ) -> list[SchoolMembershipModel]:
+    """
+    Return each user's membership in ``school_model``.
+
+    The memberships reference the given user and school objects,
+    which are not read from the database again.
+    """
     if not users_by_public_id:
         return []
 
@@ -261,10 +269,12 @@ async def resolve_group_member_memberships(
     memberships = (
         (
             await session.execute(
-                select(SchoolMembershipModel).where(
+                select(SchoolMembershipModel)
+                .where(
                     SchoolMembershipModel.user_id.in_(member_user_ids),
                     SchoolMembershipModel.school_id == school_model.id,
                 )
+                .options(raiseload(SchoolMembershipModel.user), raiseload(SchoolMembershipModel.school))
             )
         )
         .scalars()
@@ -280,7 +290,10 @@ async def resolve_group_member_memberships(
                 object_type="SchoolMembership",
                 public_id=f"user={user.public_id}, school={school_model.public_id}",
             )
-        result.append(by_user_id[user.id])
+        membership = by_user_id[user.id]
+        set_committed_value(membership, "user", user)
+        set_committed_value(membership, "school", school_model)
+        result.append(membership)
     return result
 
 

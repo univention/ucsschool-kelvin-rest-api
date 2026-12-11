@@ -463,6 +463,79 @@ async def test_group_manager_modify_members_reads_only_keys_of_member_users(
 
 
 @pytest.mark.asyncio
+async def test_group_manager_modify_members_reads_nothing_after_the_memberships(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+    user_factory: AsyncUserFactory,
+    school_factory: AsyncSchoolFactory,
+    school_membership_factory: AsyncSchoolMembershipFactory,
+) -> None:
+    school = await school_factory()
+    group = await group_factory(school=school)
+    users = [await user_factory() for _ in range(2)]
+    for user in users:
+        await school_membership_factory(user=user, school=school)
+    group_public_id = group.public_id
+    user_public_ids = [str(user.public_id) for user in users]
+    db_session.expunge_all()
+    statements: list[str] = []
+
+    def record(*args: object) -> None:
+        statements.append(cast(str, args[2]))
+
+    bind = db_session.get_bind()
+    event.listen(bind, "before_cursor_execute", record)
+    try:
+        await SQLAlchemyGroupManager(db_session).modify(
+            group_public_id,
+            [
+                {
+                    "op": "replace",
+                    "path": "/members",
+                    "value": [{"public_id": public_id} for public_id in user_public_ids],
+                }
+            ],
+        )
+        await db_session.flush()
+    finally:
+        event.remove(bind, "before_cursor_execute", record)
+
+    membership_lookup = next(
+        index
+        for index, statement in enumerate(statements)
+        if "FROM school_membership" in statement and "school_membership.user_id IN" in statement
+    )
+    assert [statement.split()[0] for statement in statements[membership_lookup + 1 :]] == ["INSERT"]
+
+
+@pytest.mark.asyncio
+async def test_group_manager_modify_members_links_memberships_to_their_user_and_school(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+    user_factory: AsyncUserFactory,
+    school_factory: AsyncSchoolFactory,
+    school_membership_factory: AsyncSchoolMembershipFactory,
+) -> None:
+    school = await school_factory()
+    group = await group_factory(school=school)
+    user = await user_factory()
+    await school_membership_factory(user=user, school=school)
+    group_id, group_public_id = group.id, group.public_id
+    school_id, user_public_id = school.id, user.public_id
+    db_session.expunge_all()
+
+    await SQLAlchemyGroupManager(db_session).modify(
+        group_public_id,
+        [{"op": "replace", "path": "/members", "value": [{"public_id": str(user_public_id)}]}],
+    )
+
+    model = await db_session.get(GroupModel, group_id)
+    assert model is not None
+    assert [membership.user.public_id for membership in model.members] == [user_public_id]
+    assert [membership.school.id for membership in model.members] == [school_id]
+
+
+@pytest.mark.asyncio
 async def test_group_manager_modify_member_without_school_membership_raises(
     db_session: AsyncSession,
     group_factory: AsyncGroupFactory,
