@@ -167,6 +167,8 @@ async def bulk_fetch_by_public_id(
     model_class: type[TModel],
     public_ids: Sequence[UUID],
     object_type: str,
+    *,
+    options: Sequence[ExecutableOption] = (),
 ) -> dict[UUID, TModel]:
     """Fetch referenced ORM objects via a single IN query keyed by public_id.
 
@@ -179,7 +181,9 @@ async def bulk_fetch_by_public_id(
     rows = (
         (
             await session.execute(
-                select(model_class, public_id_column).where(public_id_column.in_(unique_ids))
+                select(model_class, public_id_column)
+                .where(public_id_column.in_(unique_ids))
+                .options(*options)
             )
         )
         .tuples()

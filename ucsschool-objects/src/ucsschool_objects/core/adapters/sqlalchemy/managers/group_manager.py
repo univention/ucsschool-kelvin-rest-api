@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import Select, delete, select
 from sqlalchemy.engine import CursorResult
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from ucsschool_objects.core.adapters.sqlalchemy.managers._shared import (
     PublicIdInput,
@@ -74,7 +74,13 @@ async def _sync_group_members(
     patched_ids = extract_public_ids(patched_members)
     if current_ids == patched_ids and all(m.school_id == model.school.id for m in model.members):
         return
-    users = await bulk_fetch_by_public_id(session, UserModel, list(patched_ids), "User")
+    users = await bulk_fetch_by_public_id(
+        session,
+        UserModel,
+        list(patched_ids),
+        "User",
+        options=[load_only(UserModel.id, UserModel.public_id)],
+    )
     model.members = await resolve_group_member_memberships(session, users, model.school)
 
 

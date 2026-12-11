@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import selectinload
 from ucsschool_objects import (
     EntityNotFound,
@@ -426,6 +426,40 @@ async def test_group_manager_modify_members(
 
     loaded = await _load_group_full(db_session, group.public_id)
     assert any(m.id == membership.id for m in loaded.members)
+
+
+@pytest.mark.asyncio
+async def test_group_manager_modify_members_reads_only_keys_of_member_users(
+    db_session: AsyncSession,
+    group_factory: AsyncGroupFactory,
+    user_factory: AsyncUserFactory,
+    school_factory: AsyncSchoolFactory,
+    school_membership_factory: AsyncSchoolMembershipFactory,
+) -> None:
+    school = await school_factory()
+    group = await group_factory(school=school)
+    user = await user_factory()
+    await school_membership_factory(user=user, school=school)
+    group_public_id, user_public_id = group.public_id, str(user.public_id)
+    db_session.expunge_all()
+    statements: list[str] = []
+
+    def record(*args: object) -> None:
+        statements.append(cast(str, args[2]))
+
+    bind = db_session.get_bind()
+    event.listen(bind, "before_cursor_execute", record)
+    try:
+        await SQLAlchemyGroupManager(db_session).modify(
+            group_public_id,
+            [{"op": "replace", "path": "/members", "value": [{"public_id": user_public_id}]}],
+        )
+    finally:
+        event.remove(bind, "before_cursor_execute", record)
+
+    user_lookups = [statement for statement in statements if "user.public_id IN" in statement]
+    assert user_lookups
+    assert not [statement for statement in user_lookups if "user.udm_properties" in statement]
 
 
 @pytest.mark.asyncio
