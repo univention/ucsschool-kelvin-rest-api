@@ -9689,6 +9689,20 @@
         "lineCount": 1
       }
     ],
+    "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/07_connector_references.py": [
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 44,
+        "lineCount": 1
+      },
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 19,
+        "lineCount": 1
+      }
+    ],
     "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/50_kelvin_app_ini.py": [
       {
         "rule": "missing-union-attribute",
