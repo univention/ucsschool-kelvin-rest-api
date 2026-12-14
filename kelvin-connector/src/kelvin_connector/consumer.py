@@ -137,13 +137,13 @@ class KelvinConnectorEventHandler(UDMEventHandler):
         body_old: AttributeMapping | None = body.get("old")
         dn: str = cast(str, (body_new or body_old or {}).get("dn", ""))
 
+        # Provisioning omits an empty ucsschoolRole, so a promotion or demotion
+        # carries the roles on one side only.
         match (properties_old, properties_new):
-            case ({"ucsschoolRole": roles} as properties, None):
+            case (_, {"ucsschoolRole": roles} as properties):
                 return self._filter(topic, roles, seq_num, str(properties.get("name", "")))
-            case (None, {"ucsschoolRole": roles} as properties):
+            case ({"ucsschoolRole": roles} as properties, _):
                 return self._filter(topic, roles, seq_num, str(properties.get("name", "")))
-            case ({"ucsschoolRole": _}, {"ucsschoolRole": roles_new} as properties):
-                return self._filter(topic, roles_new, seq_num, str(properties.get("name", "")))
             case _:
                 self.logger.info(
                     "Skipping event {}: no ucsschoolRole in old or new UDM properties, "
@@ -292,6 +292,15 @@ class KelvinConnectorEventHandler(UDMEventHandler):
         new_properties = cast(AttributeMapping, new.get("properties", {}))
         public_id: str = cast(str, new_properties.get("univentionObjectIdentifier", ""))
         seq_num = metadata["sequence_number"]
+        is_host_group = HOST_GROUP_NAME_RE.match(new["properties"].get("name", ""))
+        if (
+            new["objectType"] in (ObjectType.USERS, ObjectType.GROUPS)
+            and not is_host_group
+            and "ucsschoolRole" not in new_properties
+        ):
+            # Demoted: no longer a school object, and its payload model requires a role.
+            await self._handle_remove(metadata, old)
+            return
         deleted = self._merged_delete(metadata, old, new)
         match new["objectType"]:
             case ObjectType.USERS:

@@ -235,6 +235,29 @@ async def test_is_relevant_group_with_unmatched_role_returns_false(handler):
     assert await handler.is_relevant(event) is False
 
 
+@pytest.mark.parametrize(
+    "old_roles,new_roles,relevant",
+    [
+        (None, ["student:school:DEMOSCHOOL"], True),
+        (["student:school:DEMOSCHOOL"], None, True),
+        (["exam_user:school:DEMOSCHOOL"], None, False),
+        (None, None, False),
+    ],
+    ids=["promotion", "demotion", "exam-user-demotion", "never-a-school-user"],
+)
+async def test_is_relevant_with_role_on_one_side_only(
+    handler: KelvinConnectorEventHandler,
+    old_roles: list[str] | None,
+    new_roles: list[str] | None,
+    relevant: bool,
+) -> None:
+    def properties(roles: list[str] | None) -> dict[str, object]:
+        return {"username": "u"} if roles is None else {"username": "u", "ucsschoolRole": roles}
+
+    body = {"old": {"properties": properties(old_roles)}, "new": {"properties": properties(new_roles)}}
+    assert await handler.is_relevant(_queue_event(body=body)) is relevant
+
+
 # ── handle_event ──────────────────────────────────────────────────────────────
 
 
@@ -370,6 +393,20 @@ async def test_handle_modify_without_identifier_change_does_not_delete(
         del old["properties"]["univentionObjectIdentifier"]
     assert await handler.handle_event(_queue_event(body={"old": old, "new": _school_payload(new_id)}))
     assert [c[0] for c in sync_manager.mock_calls] == ["handle_school_modify"]
+
+
+@pytest.mark.parametrize("payload,kind", [(_user_payload, "user"), (_group_payload, "group")])
+async def test_handle_modify_without_role_deletes(
+    handler: KelvinConnectorEventHandler,
+    sync_manager: AsyncMock,
+    payload: Callable[[str], AttributeMapping],
+    kind: str,
+) -> None:
+    uid = _uid()
+    new = payload(uid)
+    del new["properties"]["ucsschoolRole"]
+    assert await handler.handle_event(_queue_event(body={"old": payload(uid), "new": new}))
+    assert [c[0] for c in sync_manager.mock_calls] == [f"handle_{kind}_delete"]
 
 
 async def test_handle_modify_unknown_type_logs_error(handler, sync_manager):
