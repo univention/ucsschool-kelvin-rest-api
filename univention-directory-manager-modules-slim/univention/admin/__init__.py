@@ -8,7 +8,7 @@ import copy
 import re
 from typing import Any, List, Type, Union
 
-import unidecode
+import text_unidecode
 
 from .uexceptions import templateSyntaxError, valueError
 
@@ -41,7 +41,8 @@ def pattern_replace(pattern, object):
                 # We need this to handle german umlauts, e.g. ä -> ae
                 for umlaut, code in property.UMLAUTS.items():
                     text = text.replace(umlaut, code)
-                text = unidecode.unidecode(text)
+                # text-unidecode yields "[?]" for unmapped characters, which EmailHandler keeps
+                text = "".join(c for c in map(text_unidecode.unidecode, text) if not c.startswith("[?]"))
             elif iCmd == "alphanum":
                 whitelist = configRegistry.get("directory/manager/templates/alphanum/whitelist", "")
                 if not type(whitelist) == unicode:

@@ -13,7 +13,7 @@ dependencies = [
     "ipaddr>=2.2.0",
     "python-ldap>=3.4.4",
     "requests>=2.32.4",
-    "unidecode>=1.4.0",
+    "text-unidecode>=1.3",
     "univention-lib",
 ]
 

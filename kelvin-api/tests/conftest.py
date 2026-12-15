@@ -14,7 +14,7 @@ import shutil
 import socket
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -983,16 +983,12 @@ def setup_import_config(reset_import_config_module) -> None:
 
 
 @pytest.fixture(scope="module")
-async def setup_import_config_for_mail(
-    ldap_base, reset_import_config_module, set_ucr_module, udm_kwargs
-):
-    """
-    Creates a new mail domain object and prepares a new import config with import scheme for email.
-    During cleanup phase the mail domain gets removed.
-    """
-    # create new random mail domain object
+async def hosted_mail_domain(ldap_base, set_ucr_module, udm_kwargs) -> AsyncIterator[str]:
+    """Create a random hosted mail domain, yield its name, and remove it afterwards."""
     domain_name = ucr().get("domainname", "ucs.test")
-    mail_domain = f"{''.join(fake.random_letters())}.{domain_name}"
+    # mailPrimaryAddress lowercases the domain part, so the yielded domain
+    # must be lowercase for verbatim assertions on generated email addresses
+    mail_domain = f"{''.join(fake.random_letters())}.{domain_name}".lower()
     async with UDM(**udm_kwargs) as udm:
         udm_domain: UdmObject = await udm.get("mail/domain").new()
         udm_domain.position = f"cn=domain,cn=mail,{ldap_base}"
@@ -1003,24 +999,27 @@ async def setup_import_config_for_mail(
     mail_domains = set(ucr().get("mail/hosteddomains", "").split()) | {mail_domain}
     set_ucr_module("mail/hosteddomains", " ".join(mail_domains))
 
+    yield mail_domain
+
+    async with UDM(**udm_kwargs) as udm:
+        udm_domain: UdmObject = await udm.get("mail/domain").get(mail_domain_dn)
+        await udm_domain.delete()
+
+
+@pytest.fixture(scope="module")
+def setup_import_config_for_mail(hosted_mail_domain: str, reset_import_config_module) -> None:
+    """Prepare an import config with an email scheme on a fresh mail domain."""
     reset_import_config_module()
     _write_config(
         "user_import",
         mapped_udm_properties=MAPPED_UDM_PROPERTIES,
-        maildomain=mail_domain,
+        maildomain=hosted_mail_domain,
         scheme={
             "record_uid": "<lastname>",
             "username": {"default": "<:lower>test.<firstname>[:2].<lastname>[:3]"},
             "email": "<firstname>[:3].<lastname>@<maildomain>",
         },
     )
-
-    yield
-
-    # cleanup mail domain object
-    async with UDM(**udm_kwargs) as udm:
-        udm_domain: UdmObject = await udm.get("mail/domain").get(mail_domain_dn)
-        await udm_domain.delete()
 
 
 @pytest.fixture(scope="module")

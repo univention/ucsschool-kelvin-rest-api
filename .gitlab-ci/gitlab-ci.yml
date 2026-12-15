@@ -28,7 +28,7 @@ include:
       # validations -- so they get a stage of their own rather than sitting
       # among the test jobs.
       stage: review
-  # Allure test report. The four pytest jobs all write into one
+  # Allure test report. The pytest jobs all write into one
   # 'allure-results' at the project root, so one report covers every suite.
   #
   # All three jobs are gated on the same 'changes' list as those pytest jobs.
@@ -59,6 +59,7 @@ include:
             - "ucsschool-objects/**/*"
             - "kelvin-connector/**/*"
             - "kelvin-api/**/*"
+            - "univention-directory-manager-modules-slim/**/*"
           when: always
       # Only protected branches move the baseline, so a merge request is
       # measured against main and leaves it where it was.
@@ -430,6 +431,35 @@ test kelvin-api:
       coverage_report:
         coverage_format: cobertura
         path: coverage.xml
+
+test univention-directory-manager-modules-slim:
+  stage: tests
+  rules:
+    - changes:
+        - univention-directory-manager-modules-slim/**/*
+        # The '<:umlauts>' regression test pins the transliteration output,
+        # which a bump of the library in the lockfile can change.
+        - uv.lock
+  needs:
+    - job: build_docker_image_kelvin
+  image:
+    name: $IMAGE_TAG_KELVIN
+    entrypoint: [""]
+  script:
+    - cd univention-directory-manager-modules-slim
+    - >
+        pytest -lvv
+        --junitxml=${CI_PROJECT_DIR}/report.xml
+        --alluredir=${CI_PROJECT_DIR}/allure-results
+        tests
+  artifacts:
+    # A failed run is the one the Allure report is wanted for, so the results
+    # have to be uploaded then too.
+    when: always
+    paths:
+      - allure-results
+    reports:
+      junit: report.xml
 
 test_appcenter_scripts:
   stage: tests

@@ -94,6 +94,9 @@ and values of these variables that are set inside the container with ``ucr set``
   from a missing object that a stored object refers to.
   Changing a group now fails, as creating one already did,
   if a member has no membership in the group's school (Issue #224).
+* Changed: The ``unidecode`` library was replaced with ``text-unidecode``.
+  Values generated with the ``<:umlauts>`` scheme command can differ for rare characters,
+  for example ``ẞ`` now becomes ``Ss`` instead of ``SS``.
 
 v5.0.0 (2026-11-12)
 -------------------
