@@ -88,12 +88,12 @@ and values of these variables that are set inside the container with ``ucr set``
   links the members of a group to their membership in the group's new school
   when a change sets another school for the group.
   The Kelvin REST API doesn't allow changing the school of a group,
-  so this only guards against changes made outside UCS@school (Issue #224).
+  so this only guards against changes made outside UCS@school.
 * Changed (version 2 API only): The library that stores objects in the Kelvin DB
   distinguishes an object that doesn't exist
   from a missing object that a stored object refers to.
   Changing a group now fails, as creating one already did,
-  if a member has no membership in the group's school (Issue #224).
+  if a member has no membership in the group's school.
 * Changed: The ``unidecode`` library was replaced with ``text-unidecode``.
   Values generated with the ``<:umlauts>`` scheme command can differ for rare characters,
   for example ``ẞ`` now becomes ``Ss`` instead of ``SS``.
