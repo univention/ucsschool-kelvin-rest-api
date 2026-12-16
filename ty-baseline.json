@@ -9553,33 +9553,11 @@
         "lineCount": 1
       }
     ],
-    "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/000_ucr_variables_synced_to_container.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
-    "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/00_api_root.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
     "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/01_school_resource.py": [
       {
         "rule": "import-not-found",
         "startColumn": 7,
         "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
         "lineCount": 1
       },
       {
@@ -9601,21 +9579,7 @@
         "lineCount": 1
       }
     ],
-    "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/02_role_resource.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
     "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/03_user_resource.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      },
       {
         "rule": "import-not-found",
         "startColumn": 5,
@@ -9639,12 +9603,6 @@
       {
         "rule": "import-not-found",
         "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      },
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
         "endColumn": 19,
         "lineCount": 1
       },
@@ -9673,29 +9631,7 @@
         "lineCount": 1
       }
     ],
-    "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/05_test_reader_auth.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
-    "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/06_doc_static_pages.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
     "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/07_connector_references.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      },
       {
         "rule": "import-not-found",
         "startColumn": 5,
@@ -9712,12 +9648,6 @@
       }
     ],
     "ucs-test-ucsschool-kelvin/94_ucsschool-kelvin/conftest.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 44,
-        "lineCount": 1
-      },
       {
         "rule": "import-not-found",
         "startColumn": 5,

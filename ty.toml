@@ -5,6 +5,7 @@ baseline = "ty-baseline.json"
 
 [environment]
 python-version = "3.11"
+extra-paths = ["ucs-test-ucsschool-kelvin/modules"]
 
 [src]
 # prek clones its hook repositories into .cache/ in CI.
