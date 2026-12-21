@@ -35,23 +35,28 @@ from ucsschool_objects import (
 
 from kelvin_connector.consumer import HOST_GROUP_NAME_RE
 from kelvin_connector.models import (
+    DeletePayload,
     GroupCreateEvent,
     GroupDeleteEvent,
     GroupDemoteEvent,
     GroupModifyEvent,
+    GroupPayload,
     GroupProperties,
     GuardianRole,
     HostGroupCreateEvent,
     HostGroupDeleteEvent,
     HostGroupModifyEvent,
+    HostGroupPayload,
     SchoolCreateEvent,
     SchoolDeleteEvent,
     SchoolModifyEvent,
+    SchoolPayload,
     UcsschoolRole,
     UserCreateEvent,
     UserDeleteEvent,
     UserDemoteEvent,
     UserModifyEvent,
+    UserPayload,
     UserProperties,
 )
 from kelvin_connector.ports import DNIDMapperFactory, SynchronizationManagerProtocol
@@ -175,12 +180,15 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         entry_csn: str,
         *,
         create: bool,
+        direct: bool = False,
     ) -> bool:
-        if await storage.versions.claim(public_id, entry_csn, create=create):
+        if await storage.versions.claim(public_id, entry_csn, create=create, direct=direct):
             return True
-        logger.info(
-            "Ignoring outdated event for {} {!r}: the Kelvin Database holds a later version "
+        logger.log(
+            "DEBUG" if direct else "INFO",
+            "Not storing {} {} {!r}: the Kelvin Database holds this version, a later one, "
             + "or its deletion (public_id={}, entryCSN={})",
+            "the state read back after a write of" if direct else "the outdated event for",
             kind,
             name,
             public_id,
@@ -463,25 +471,50 @@ class SynchronizationManager(SynchronizationManagerProtocol):
 
     # ── User event handlers ─────────────────────────────────────────────────
 
-    @override
-    async def handle_user_create(self, event: UserCreateEvent) -> None:
-        props = event.new.properties
+    async def apply_user(self, payload: UserPayload, *, create: bool, direct: bool = False) -> bool:
+        """Store the user's state if it is newer than the stored version, and return whether it was.
+
+        Only ``create`` lets the state replace a deleted user: pass it only for
+        a state that LDAP created, as a recycle-bin restore does. Pass ``direct``
+        for a state read back from UDM after a write rather than delivered by an event.
+        """
+        props = payload.properties
         public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(
-                storage, "user", props.username, public_id, props.entryCSN, create=True
+            if not await self._claim(
+                storage, "user", props.username, public_id, props.entryCSN, create=create, direct=direct
             ):
-                await self._handle_user_create(event, storage, self._mapper_factory(storage))
+                return False
+            mapper = self._mapper_factory(storage)
+            if create:
+                await self._handle_user_create(payload, storage, mapper)
+            else:
+                await self._handle_user_modify(payload, storage, mapper)
+            return True
+
+    async def demote_user(self, payload: DeletePayload) -> bool:
+        """Remove a user that lost its school role, unless a newer version is stored.
+
+        Unlike a delete it leaves no tombstone, so the user comes back with
+        its next state that carries a school role.
+        """
+        props = payload.properties
+        public_id = props.univentionObjectIdentifier
+        async with self.storage_factory.transaction_scope() as storage:
+            if not await self._claim(
+                storage, "user", props.username, public_id, props.entryCSN, create=False
+            ):
+                return False
+            await self._remove(storage.users, "user", props.username, public_id)
+            return True
+
+    @override
+    async def handle_user_create(self, event: UserCreateEvent) -> None:
+        await self.apply_user(event.new, create=True)
 
     @override
     async def handle_user_modify(self, event: UserModifyEvent) -> None:
-        props = event.new.properties
-        public_id = props.univentionObjectIdentifier
-        async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(
-                storage, "user", props.username, public_id, props.entryCSN, create=False
-            ):
-                await self._handle_user_modify(event, storage, self._mapper_factory(storage))
+        await self.apply_user(event.new, create=False)
 
     @override
     async def handle_user_delete(self, event: UserDeleteEvent) -> None:
@@ -504,22 +537,16 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             if await self._claim(
                 storage, "user", new.username, new.univentionObjectIdentifier, new.entryCSN, create=True
             ):
-                await self._handle_user_modify(modify, storage, self._mapper_factory(storage))
+                await self._handle_user_modify(modify.new, storage, self._mapper_factory(storage))
 
     @override
     async def handle_user_demote(self, event: UserDemoteEvent) -> None:
-        props = event.new.properties
-        public_id = props.univentionObjectIdentifier
-        async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(
-                storage, "user", props.username, public_id, props.entryCSN, create=False
-            ):
-                await self._remove(storage.users, "user", props.username, public_id)
+        await self.demote_user(event.new)
 
     async def _handle_user_create(
-        self, event: UserCreateEvent, storage: KelvinStorageSession, mapper: DNIDMapper
+        self, payload: UserPayload, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
-        user_props = event.new.properties
+        user_props = payload.properties
         logger.debug("User {!r} has school property: {!r}", user_props.username, user_props.school)
         if user_props.school:
             schools = list(
@@ -551,7 +578,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
 
         groups = await self._fetch_groups_by_dns(user_props.groups, "Group", mapper, storage)
         school_memberships = await self._build_school_memberships(
-            schools, groups, user_props.ucsschoolRole, storage, _school_ou_from_dn(event.new.dn)
+            schools, groups, user_props.ucsschoolRole, storage, _school_ou_from_dn(payload.dn)
         )
         legal_wards = await self._fetch_users_by_dns(
             user_props.ucsschoolLegalWard, "Legal ward", mapper, storage
@@ -584,7 +611,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     udm_properties=_udm_properties(user_props),
                 )
             )
-            await mapper.set_mapping(ObjectType.USER, event.new.dn, public_id)
+            await mapper.set_mapping(ObjectType.USER, payload.dn, public_id)
             logger.info("User {!r} created (public_id={})", user_props.username, public_id)
         else:
             logger.info(
@@ -614,9 +641,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 )
 
     async def _handle_user_modify(
-        self, event: UserModifyEvent, storage: KelvinStorageSession, mapper: DNIDMapper
+        self, payload: UserPayload, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
-        user_props = event.new.properties
+        user_props = payload.properties
         public_id = user_props.univentionObjectIdentifier
         logger.debug("Updating user {!r} (public_id={})", user_props.username, public_id)
         try:
@@ -630,18 +657,14 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 public_id,
             )
             await self._handle_user_create(
-                UserCreateEvent(
-                    timestamp=event.timestamp,
-                    sequence_number=event.sequence_number,
-                    new=event.new,
-                ),
+                payload,
                 storage,
                 mapper,
             )
             return
         # A move/rename changes the dn but keeps the public_id — refresh the
         # mapping unconditionally so later events resolve the new dn.
-        await mapper.set_mapping(ObjectType.USER, event.new.dn, public_id)
+        await mapper.set_mapping(ObjectType.USER, payload.dn, public_id)
 
         raw_schools = user_props.school
         if raw_schools:
@@ -660,7 +683,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             schools = []
         groups = await self._fetch_groups_by_dns(user_props.groups, "Group", mapper, storage)
         school_memberships = await self._build_school_memberships(
-            schools, groups, user_props.ucsschoolRole, storage, _school_ou_from_dn(event.new.dn)
+            schools, groups, user_props.ucsschoolRole, storage, _school_ou_from_dn(payload.dn)
         )
         legal_wards = await self._fetch_users_by_dns(
             user_props.ucsschoolLegalWard, "Legal ward", mapper, storage
@@ -712,21 +735,50 @@ class SynchronizationManager(SynchronizationManagerProtocol):
 
     # ── Group event handlers ────────────────────────────────────────────────
 
-    @override
-    async def handle_group_create(self, event: GroupCreateEvent) -> None:
-        props = event.new.properties
+    async def apply_group(self, payload: GroupPayload, *, create: bool, direct: bool = False) -> bool:
+        """Store the group's state if it is newer than the stored version, and return whether it was.
+
+        Only ``create`` lets the state replace a deleted group: pass it only for
+        a state that LDAP created, as a recycle-bin restore does. Pass ``direct``
+        for a state read back from UDM after a write rather than delivered by an event.
+        """
+        props = payload.properties
         public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(storage, "group", props.name, public_id, props.entryCSN, create=True):
-                await self._handle_group_create(event, storage, self._mapper_factory(storage))
+            if not await self._claim(
+                storage, "group", props.name, public_id, props.entryCSN, create=create, direct=direct
+            ):
+                return False
+            mapper = self._mapper_factory(storage)
+            if create:
+                await self._handle_group_create(payload, storage, mapper)
+            else:
+                await self._handle_group_modify(payload, storage, mapper)
+            return True
+
+    async def demote_group(self, payload: DeletePayload) -> bool:
+        """Remove a group that lost its school role, unless a newer version is stored.
+
+        Unlike a delete it leaves no tombstone, so the group comes back with
+        its next state that carries a school role.
+        """
+        props = payload.properties
+        public_id = props.univentionObjectIdentifier
+        async with self.storage_factory.transaction_scope() as storage:
+            if not await self._claim(
+                storage, "group", props.name, public_id, props.entryCSN, create=False
+            ):
+                return False
+            await self._remove(storage.groups, "group", props.name, public_id)
+            return True
+
+    @override
+    async def handle_group_create(self, event: GroupCreateEvent) -> None:
+        await self.apply_group(event.new, create=True)
 
     @override
     async def handle_group_modify(self, event: GroupModifyEvent) -> None:
-        props = event.new.properties
-        public_id = props.univentionObjectIdentifier
-        async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(storage, "group", props.name, public_id, props.entryCSN, create=False):
-                await self._handle_group_modify(event, storage, self._mapper_factory(storage))
+        await self.apply_group(event.new, create=False)
 
     @override
     async def handle_group_delete(self, event: GroupDeleteEvent) -> None:
@@ -748,20 +800,16 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             if await self._claim(
                 storage, "group", new.name, new.univentionObjectIdentifier, new.entryCSN, create=True
             ):
-                await self._handle_group_modify(modify, storage, self._mapper_factory(storage))
+                await self._handle_group_modify(modify.new, storage, self._mapper_factory(storage))
 
     @override
     async def handle_group_demote(self, event: GroupDemoteEvent) -> None:
-        props = event.new.properties
-        public_id = props.univentionObjectIdentifier
-        async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(storage, "group", props.name, public_id, props.entryCSN, create=False):
-                await self._remove(storage.groups, "group", props.name, public_id)
+        await self.demote_group(event.new)
 
     async def _handle_group_create(
-        self, event: GroupCreateEvent, storage: KelvinStorageSession, mapper: DNIDMapper
+        self, payload: GroupPayload, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
-        group_props = event.new.properties
+        group_props = payload.properties
         group_name = group_props.name
         school_name = (
             group_props.ucsschoolRole[0].school
@@ -823,7 +871,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     udm_properties=_udm_properties(group_props),
                 )
             )
-            await mapper.set_mapping(ObjectType.GROUP, event.new.dn, public_id)
+            await mapper.set_mapping(ObjectType.GROUP, payload.dn, public_id)
             logger.info("Group {!r} created (public_id={})", group_props.name, public_id)
         else:
             logger.info(
@@ -868,9 +916,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 )
 
     async def _handle_group_modify(
-        self, event: GroupModifyEvent, storage: KelvinStorageSession, mapper: DNIDMapper
+        self, payload: GroupPayload, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
-        group_props = event.new.properties
+        group_props = payload.properties
         public_id = group_props.univentionObjectIdentifier
         logger.debug("Updating group {!r} (public_id={})", group_props.name, public_id)
         try:
@@ -884,18 +932,14 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 public_id,
             )
             await self._handle_group_create(
-                GroupCreateEvent(
-                    timestamp=event.timestamp,
-                    sequence_number=event.sequence_number,
-                    new=event.new,
-                ),
+                payload,
                 storage,
                 mapper,
             )
             return
         # A move/rename changes the dn but keeps the public_id — refresh the
         # mapping unconditionally so later events resolve the new dn.
-        await mapper.set_mapping(ObjectType.GROUP, event.new.dn, public_id)
+        await mapper.set_mapping(ObjectType.GROUP, payload.dn, public_id)
 
         school_name = (
             group_props.ucsschoolRole[0].school
@@ -986,21 +1030,34 @@ class SynchronizationManager(SynchronizationManagerProtocol):
 
     # ── School event handlers ───────────────────────────────────────────────
 
-    @override
-    async def handle_school_create(self, event: SchoolCreateEvent) -> None:
-        props = event.new.properties
+    async def apply_school(self, payload: SchoolPayload, *, create: bool, direct: bool = False) -> bool:
+        """Store the school's state if it is newer than the stored version, and return whether it was.
+
+        Only ``create`` lets the state replace a deleted school: pass it only for
+        a state that LDAP created, as a recycle-bin restore does. Pass ``direct``
+        for a state read back from UDM after a write rather than delivered by an event.
+        """
+        props = payload.properties
         public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(storage, "school", props.name, public_id, props.entryCSN, create=True):
-                await self._handle_school_create(event, storage, self._mapper_factory(storage))
+            if not await self._claim(
+                storage, "school", props.name, public_id, props.entryCSN, create=create, direct=direct
+            ):
+                return False
+            mapper = self._mapper_factory(storage)
+            if create:
+                await self._handle_school_create(payload, storage, mapper)
+            else:
+                await self._handle_school_modify(payload, storage, mapper)
+            return True
+
+    @override
+    async def handle_school_create(self, event: SchoolCreateEvent) -> None:
+        await self.apply_school(event.new, create=True)
 
     @override
     async def handle_school_modify(self, event: SchoolModifyEvent) -> None:
-        props = event.new.properties
-        public_id = props.univentionObjectIdentifier
-        async with self.storage_factory.transaction_scope() as storage:
-            if await self._claim(storage, "school", props.name, public_id, props.entryCSN, create=False):
-                await self._handle_school_modify(event, storage, self._mapper_factory(storage))
+        await self.apply_school(event.new, create=False)
 
     @override
     async def handle_school_delete(self, event: SchoolDeleteEvent) -> None:
@@ -1022,12 +1079,12 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             if await self._claim(
                 storage, "school", new.name, new.univentionObjectIdentifier, new.entryCSN, create=True
             ):
-                await self._handle_school_modify(modify, storage, self._mapper_factory(storage))
+                await self._handle_school_modify(modify.new, storage, self._mapper_factory(storage))
 
     async def _handle_school_create(
-        self, event: SchoolCreateEvent, storage: KelvinStorageSession, mapper: DNIDMapper
+        self, payload: SchoolPayload, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
-        school_props = event.new.properties
+        school_props = payload.properties
         public_id = school_props.univentionObjectIdentifier
         school = School(
             public_id=public_id,
@@ -1047,10 +1104,10 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             current_school = await storage.schools.get(public_id)
         except EntityNotFound:
             await storage.schools.create(school)
-            await mapper.set_mapping(ObjectType.SCHOOL, event.new.dn, public_id)
+            await mapper.set_mapping(ObjectType.SCHOOL, payload.dn, public_id)
             logger.info("School {!r} created (public_id={})", school_props.name, public_id)
         else:
-            school_props = event.new.properties
+            school_props = payload.properties
             public_id = school_props.univentionObjectIdentifier
             logger.info(
                 "School {!r} already exists on create event, updating (public_id={})",
@@ -1081,9 +1138,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 )
 
     async def _handle_school_modify(
-        self, event: SchoolModifyEvent, storage: KelvinStorageSession, mapper: DNIDMapper
+        self, payload: SchoolPayload, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
-        school_props = event.new.properties
+        school_props = payload.properties
         public_id = school_props.univentionObjectIdentifier
         logger.debug("Updating school {!r} (public_id={})", school_props.name, public_id)
         try:
@@ -1097,18 +1154,14 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 public_id,
             )
             await self._handle_school_create(
-                SchoolCreateEvent(
-                    timestamp=event.timestamp,
-                    sequence_number=event.sequence_number,
-                    new=event.new,
-                ),
+                payload,
                 storage,
                 mapper,
             )
             return
         # A move/rename changes the dn but keeps the public_id — refresh the
         # mapping unconditionally so later events resolve the new dn.
-        await mapper.set_mapping(ObjectType.SCHOOL, event.new.dn, public_id)
+        await mapper.set_mapping(ObjectType.SCHOOL, payload.dn, public_id)
         with track_changes(current_school) as tracker:
             current_school.name = school_props.name
             current_school.display_name = school_props.displayName
@@ -1137,7 +1190,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             if await self._claim(
                 storage, "host group", props.name, public_id, props.entryCSN, create=True
             ):
-                await self._handle_host_group_change(event, storage)
+                await self._handle_host_group_change(event.new, storage)
 
     async def handle_host_group_modify(self, event: HostGroupModifyEvent) -> None:
         props = event.new.properties
@@ -1146,21 +1199,21 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             if await self._claim(
                 storage, "host group", props.name, public_id, props.entryCSN, create=False
             ):
-                await self._handle_host_group_change(event, storage)
+                await self._handle_host_group_change(event.new, storage)
 
     async def _handle_host_group_change(
-        self, event: HostGroupModifyEvent | HostGroupCreateEvent, storage: KelvinStorageSession
+        self, payload: HostGroupPayload, storage: KelvinStorageSession
     ) -> None:
         logger.debug(
             "Processing host group {!r} with {} host(s)",
-            event.new.properties.name,
-            len(event.new.properties.hosts),
+            payload.properties.name,
+            len(payload.properties.hosts),
         )
         # The host group lists its members by DN; the cache stores server
         # hostnames (the leaf cn), matching what the v1 API resolves via
         # computer_dn2name. Otherwise schools would expose raw DNs.
-        hosts = {DN(host).rdn[1] for host in event.new.properties.hosts}
-        await self._set_school_servers(event.new.properties.name, hosts, storage)
+        hosts = {DN(host).rdn[1] for host in payload.properties.hosts}
+        await self._set_school_servers(payload.properties.name, hosts, storage)
 
     async def _set_school_servers(
         self,
