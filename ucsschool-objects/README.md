@@ -397,6 +397,26 @@ so adapters satisfy them structurally (no inheritance required).
   - `async modify(public_id, operations) -> None`
   - `async delete(public_id) -> None`
 
+`ObjectVersions` (`KelvinStorageSession.versions`) guards writes by the LDAP `entryCSN`.
+A writer claims an object's version before it writes the object's state, in the same transaction,
+and writes nothing if the claim fails:
+
+```python
+async with factory.transaction_scope() as storage:
+    if await storage.versions.claim(public_id, entry_csn):
+        ...  # create or modify the user
+```
+
+- `async claim(public_id, entry_csn, *, create=False, direct=False) -> bool`:
+  accepts only a newer `entryCSN` and locks the version until the transaction ends;
+  only a create revives a deleted object.
+  Pass `direct=True` for a state read back from UDM after a write rather than one delivered by an event.
+- `async tombstone(public_id, last_entry_csn) -> bool`:
+  marks the object deleted, versioned just after its last `entryCSN`, also for an object without a version yet;
+  it applies unless an event delivered a version at or after the deletion.
+- `async mark_deleted(public_id) -> None`: marks it deleted, keeping the version, also for an object without a version yet.
+- `async get(public_id) -> ObjectVersion | None`
+
 `modify` takes a sequence of JSONPath-style operations
 (`{"op": "add|replace|set|append|merge", "path": ..., "value": ...}`
 or `{"op": "remove", "path": ...}`)

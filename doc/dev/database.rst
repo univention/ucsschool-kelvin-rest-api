@@ -147,6 +147,17 @@ Tables
    LDAP/UDM ``dn`` (``String(4096)``, unique). They bridge the DN world of
    LDAP/UDM to the Kelvin DB's UUIDs.
 
+**Object versions**
+   ``object_version`` holds one row per LDAP object, keyed by its
+   ``univentionObjectIdentifier``: the highest ``entryCSN`` seen for it
+   (``COLLATE "C"``, compared as a string) and whether it is deleted. Writers
+   claim the version before they write the object, so the Kelvin DB never goes
+   back to an older state. The row stays after the object is deleted, as the
+   tombstone that drops late writes for it. It has no foreign key: it can exist
+   before and after the object's row. ``event_csn`` is the newest ``entryCSN``
+   delivered by an event; deletes are compared with it, because a write through
+   the Kelvin API can store a newer version than the delete event knows.
+
 .. note::
 
    The ``UserUDMProperties`` / ``GroupUDMProperties`` / ``SchoolUDMProperties``
