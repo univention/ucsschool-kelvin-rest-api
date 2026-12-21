@@ -257,4 +257,5 @@ and skips the event with a log line if the claim fails:
    not a conflict-resolution workflow.
    A re-prefill sends each object with its current ``entryCSN``,
    so it only replaces rows whose stored version is older.
-   To rewrite rows that already have the current version, empty the ``object_version`` table first.
+   To rewrite rows that already have the current version, empty the ``object_version`` table first,
+   as the administrator documentation describes for synchronizing all objects again.
