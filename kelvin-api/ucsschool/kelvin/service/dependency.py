@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from ucsschool_objects import KelvinStorageSession
 
 from ucsschool.kelvin.constants import ALEMBIC_CONFIG_FILE
+from ucsschool.kelvin.direct_write import DirectWriter
 
 logger = logging.getLogger(__name__)
 
@@ -81,3 +82,7 @@ async def check_health_db_compatibility(
 async def get_storage_session(request: Request) -> AsyncGenerator[KelvinStorageSession, None]:
     async with request.app.state.storage_session_factory.session_scope() as session:
         yield session
+
+
+def get_direct_writer(request: Request) -> DirectWriter:
+    return cast(DirectWriter, request.app.state.direct_writer)

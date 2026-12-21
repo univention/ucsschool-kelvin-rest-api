@@ -10,12 +10,16 @@ remains covered by the integration tests in ``test_route_user.py``.
 """
 
 import uuid
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import ValidationError
 from ucsschool_objects import UNLOADED, Group, Role, School, SchoolMembership, User
 
 from ucsschool.kelvin.routers.v1.user import UserCreateModel, UserPatchModel
+from ucsschool.kelvin.routers.v2 import user as user_router
 from ucsschool.kelvin.routers.v2.user import _school_classes_and_workgroups
 
 
@@ -57,6 +61,28 @@ def _user(*groups: Group) -> User:
         legal_wards=UNLOADED,
         legal_guardians=UNLOADED,
     )
+
+
+async def test_a_user_without_its_primary_school_is_not_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    listed, left = _user(), _user()
+    left.name = "left"
+    for membership in left.school_memberships.values():
+        membership.is_primary = False
+    mapper = SimpleNamespace(public_ids_to_dns=AsyncMock(return_value={}))
+    monkeypatch.setattr(user_router, "sqlalchemy_mapper_factory", lambda session: mapper)
+    to_model = AsyncMock(side_effect=lambda user, *args, **kwargs: user.public_id)
+    monkeypatch.setattr(user_router, "_user_to_model", to_model)
+
+    logger = MagicMock()
+    monkeypatch.setattr(user_router, "logger", logger)
+
+    models = await user_router._users_to_models([left, listed], cast(Any, None), cast(Any, None))
+    await user_router._users_to_models([left], cast(Any, None), cast(Any, None))
+
+    assert models == [listed.public_id]
+    logger.warning.assert_called_once()
 
 
 def test_no_groups_yields_empty_dicts() -> None:

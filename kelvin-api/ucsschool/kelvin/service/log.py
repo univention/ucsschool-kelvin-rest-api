@@ -3,6 +3,8 @@
 
 import logging
 
+from loguru import logger as loguru_logger
+
 from ucsschool.lib.models.utils import env_or_ucr, get_stdout_handler
 from ucsschool.lib.models.validator import VALIDATION_LOGGER
 
@@ -21,6 +23,19 @@ class HealthEndpointFilter(logging.Filter):
         if isinstance(record.args, tuple) and len(record.args) >= 3 and record.args[2] == "/health":
             return logging.getLogger("uvicorn.access").isEnabledFor(logging.DEBUG)
         return True
+
+
+class LoguruPropagateHandler(logging.Handler):
+    """Hands loguru records to the standard logger of the same name.
+
+    The kelvin-connector code Kelvin runs for direct writes logs with loguru,
+    whose own handler would write to stderr, past Kelvin's log levels and format.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        target = logging.getLogger(record.name)
+        if target.isEnabledFor(record.levelno):
+            target.handle(record)
 
 
 def setup_logging() -> None:
@@ -48,3 +63,5 @@ def setup_logging() -> None:
     root_logger = logging.getLogger()
     root_logger.setLevel(abs_min_level)
     root_logger.addHandler(file_handler)
+    loguru_logger.remove()
+    loguru_logger.add(LoguruPropagateHandler(), format="{message}", level=0)

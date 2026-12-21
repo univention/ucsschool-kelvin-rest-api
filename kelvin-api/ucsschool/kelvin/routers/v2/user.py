@@ -8,7 +8,7 @@ from functools import lru_cache
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response, status
 from ucsschool_objects import (
     And,
     AnyRelated,
@@ -28,19 +28,25 @@ from ucsschool_objects.core.adapters.sqlalchemy import (
     sqlalchemy_mapper_factory,
 )
 
+from udm_rest_client import UDM
+
 from ...config import UDM_MAPPING_CONFIG
+from ...direct_write import DirectWriter
 from ...ldap import LdapUser
-from ...service.dependency import get_storage_session
-from ...token_auth import get_kelvin_reader
+from ...service.dependency import get_direct_writer, get_storage_session
+from ...token_auth import get_kelvin_admin, get_kelvin_reader
 from ...urls import cached_url_for
+from ..v1.base import get_logger as v1_get_logger, udm_ctx
 from ..v1.role import SchoolUserRole
 from ..v1.user import (
+    UserCreateModel,
     UserModel,
-    complete_update,
-    create,
-    delete,
+    UserPatchModel,
+    complete_update as v1_complete_update,
+    create as v1_create,
+    delete as v1_delete,
     get as v1_get,
-    partial_update,
+    partial_update as v1_partial_update,
     search as v1_search,
 )
 from ._filters import (
@@ -319,14 +325,26 @@ async def _user_to_model(
     )
 
 
+_unlisted_users: set[UUID] = set()
+
+
 async def _users_to_models(
     users: list[User], request: Request, session: KelvinStorageSession
 ) -> list[UserModel]:
+    listed: list[User] = []
+    for user in users:
+        if any(membership.is_primary for membership in user.school_memberships.values()):
+            listed.append(user)
+        elif cast(UUID, user.public_id) not in _unlisted_users:
+            # Only a lost delete event leaves a user without its primary
+            # school; it must not fail the list for every client.
+            _unlisted_users.add(cast(UUID, user.public_id))
+            logger.warning(f"Not listing user {user.name!r} ({user.public_id}): no primary school.")
     mapper = sqlalchemy_mapper_factory(session)
     dn_map = await mapper.public_ids_to_dns(
-        ObjectType.USER, [cast(UUID, user.public_id) for user in users]
+        ObjectType.USER, [cast(UUID, user.public_id) for user in listed]
     )
-    return [await _user_to_model(u, request, session, dn_map=dn_map) for u in users]
+    return [await _user_to_model(u, request, session, dn_map=dn_map) for u in listed]
 
 
 @router.get("/", response_model=list[UserModel], responses=LINK_HEADER_RESPONSES)
@@ -440,6 +458,78 @@ async def get(
         )
     return await _user_to_model(results[0], request, session, dn_map=None)
 
+
+async def create(
+    request: Request,
+    request_user: UserCreateModel = Body(
+        ...,
+        alias="user",
+        title="user",
+    ),
+    logger: logging.Logger = Depends(v1_get_logger),
+    udm: UDM = Depends(udm_ctx),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> UserModel:
+    return await writer.write_user(
+        "user create",
+        udm,
+        None,
+        lambda: v1_create(request, request_user, logger, udm, authenticated_user),
+    )
+
+
+async def partial_update(
+    username: str,
+    user: UserPatchModel,
+    request: Request,
+    logger: logging.Logger = Depends(v1_get_logger),
+    udm: UDM = Depends(udm_ctx),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> UserModel:
+    return await writer.write_user(
+        "user partial_update",
+        udm,
+        username,
+        lambda: v1_partial_update(username, user, request, logger, udm, authenticated_user),
+    )
+
+
+async def complete_update(
+    username: str,
+    user: UserCreateModel,
+    request: Request,
+    logger: logging.Logger = Depends(v1_get_logger),
+    udm: UDM = Depends(udm_ctx),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> UserModel:
+    return await writer.write_user(
+        "user complete_update",
+        udm,
+        username,
+        lambda: v1_complete_update(username, user, request, logger, udm, authenticated_user),
+    )
+
+
+async def delete(
+    username: str,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> Response:
+    return await writer.delete_user(
+        "user delete", udm, username, lambda: v1_delete(username, request, udm, authenticated_user)
+    )
+
+
+# Set before the routes are added: FastAPI reads the description from them then.
+create.__doc__ = v1_create.__doc__
+partial_update.__doc__ = v1_partial_update.__doc__
+complete_update.__doc__ = v1_complete_update.__doc__
+delete.__doc__ = v1_delete.__doc__
 
 router.add_api_route(
     "/",
