@@ -1965,3 +1965,33 @@ async def test_apply_school_returns_whether_the_state_was_stored(manager, mock_s
     assert await manager.apply_school(_school_create_event(uid).new, create=create) is claimed
     mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=create, direct=False)
     assert mock_storage.schools.create.await_count == int(claimed)
+
+
+@pytest.mark.parametrize(
+    "method,objects",
+    [("remove_vanished_user", "users"), ("remove_vanished_group", "groups")],
+)
+async def test_remove_vanished_marks_the_version_deleted_and_removes_the_object(
+    manager, mock_storage, method, objects
+):
+    uid = uuid.uuid4()
+    await getattr(manager, method)(uid, "name")
+    mock_storage.versions.mark_deleted.assert_awaited_once_with(uid)
+    mock_storage.versions.tombstone.assert_not_awaited()
+    getattr(mock_storage, objects).delete.assert_awaited_once_with(uid)
+
+
+@pytest.mark.parametrize(
+    "method,objects",
+    [("remove_vanished_user", "users"), ("remove_vanished_group", "groups")],
+)
+@pytest.mark.parametrize("stored", [True, False])
+async def test_remove_vanished_with_its_last_version_writes_a_tombstone(
+    manager, mock_storage, method, objects, stored
+):
+    uid = uuid.uuid4()
+    mock_storage.versions.tombstone.return_value = stored
+    await getattr(manager, method)(uid, "name", _CSN)
+    mock_storage.versions.tombstone.assert_awaited_once_with(uid, _CSN)
+    mock_storage.versions.mark_deleted.assert_not_awaited()
+    assert getattr(mock_storage, objects).delete.await_count == int(stored)

@@ -771,6 +771,26 @@ async def test_user_stored_before_the_versions_is_updated_and_deleted(
     assert await lastnames() == {}
 
 
+async def test_user_removed_before_it_had_a_version_stays_removed(
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    assert await handler.handle_event(_user_event(None, _user_at(uid, 5)))
+    async with sqlite_engine.begin() as connection:
+        await connection.execute(text("DELETE FROM object_version"))
+
+    manager = cast(SynchronizationManager, handler.synchronization_manager)
+    await manager.remove_vanished_user(uuid.UUID(uid), "testuser")
+    assert await handler.handle_event(_user_event(_user_at(uid, 5), _user_at(uid, 6, "Late")))
+    assert await lastnames() == {}
+
+    assert await handler.handle_event(_user_event(_user_at(uid, 6), None))
+    async with sqlite_engine.connect() as connection:
+        rows = await connection.execute(text("SELECT entry_csn, deleted FROM object_version"))
+        assert rows.all() == [(_csn(6) + "~", True)]
+
+
 async def test_delete_event_removes_a_user_written_through_kelvin_since(
     users: tuple[KelvinConnectorEventHandler, Lastnames],
 ) -> None:
