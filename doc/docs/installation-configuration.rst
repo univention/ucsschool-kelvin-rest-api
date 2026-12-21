@@ -593,24 +593,39 @@ Synchronize all objects again
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 If objects are missing from the version 2 API, synchronize all existing schools, groups,
-and users into the version 2 database again. To do this, re-create the subscription.
-Run the following commands on the Primary Directory Node:
+and users into the version 2 database again. To do this, remove the stored versions of the objects
+and re-create the subscription.
+Run the following commands as ``root`` on the Primary Directory Node:
 
 .. code-block:: console
 
     $ cd /var/lib/univention-appcenter/apps/ucsschool-kelvin-rest-api/conf/provisioning/
     $ mv provisioning_config.json provisioning_config.json.bak
     $ univention-run-join-scripts --force --run-scripts 50ucsschool-kelvin-rest-api.inst
+    $ cd /etc/ucsschool/kelvin/
+    $ PGPASSWORD="$(cat postgresql-kelvin.secret)" psql "$(cat postgresql-kelvin.uri)" \
+        --username="$(cat postgresql-kelvin.username)" \
+        --command='TRUNCATE object_version'
     $ univention-app restart ucsschool-kelvin-rest-api
 
+The Kelvin connector stores the version of each object it synchronizes
+and skips changes that aren't newer than the stored version.
+The initial synchronization sends each object with its current version,
+so without the ``TRUNCATE`` command the Kelvin connector would skip every object that it has synchronized before.
 The join script deletes the subscription, creates it again, and requests a new initial
-synchronization. The Kelvin connector updates the objects that already exist in the
-database. The restart makes the Kelvin connector use the new subscription.
+synchronization. The ``TRUNCATE`` command runs after it, so that the Kelvin connector
+can't store versions from the deleted subscription anymore. These could bring back an object deleted in the meantime.
+The restart makes the Kelvin connector use the new subscription. It updates the objects that already exist in the
+database and stores their versions again.
 The file :file:`provisioning_config.json.bak` holds the credentials of the deleted
 subscription and is no longer needed. You can delete it.
 
 The synchronization runs in the background, as the initial synchronization does.
 To check whether it has finished, see :doc:`known-issues`.
+
+.. versionchanged:: 6.0.0
+
+   Remove the stored versions before re-creating the subscription.
 
 .. _configuration-provisioning-empty-database:
 
@@ -619,24 +634,21 @@ Empty the version 2 database
 
 Synchronizing all objects again adds and updates objects,
 but it doesn't remove objects that the version 2 database still holds after they were deleted.
-To remove them, empty the version 2 database
-and then synchronize all objects again.
-
-Run the following commands as ``root`` on the Primary Directory Node:
+To remove them, empty the version 2 database while synchronizing all objects again:
+run the commands in :ref:`configuration-provisioning-resync`,
+but replace the ``TRUNCATE object_version`` command with the following command:
 
 .. code-block:: console
 
     $ cd /etc/ucsschool/kelvin/
     $ PGPASSWORD="$(cat postgresql-kelvin.secret)" psql "$(cat postgresql-kelvin.uri)" \
         --username="$(cat postgresql-kelvin.username)" \
-        --command='TRUNCATE school, "group", "user" CASCADE'
+        --command='TRUNCATE school, "group", "user", object_version CASCADE'
 
 The command reads the password from the file,
 so the password doesn't appear on the command line or in the shell history.
-It removes all schools, groups, and users, and the data that belongs to them.
+It removes all schools, groups, and users, the data that belongs to them, and their stored versions.
 It keeps the roles and the database schema.
-
-Then synchronize all objects again as described in :ref:`configuration-provisioning-resync`.
 Until the synchronization has finished,
 the version 2 API returns only the objects that it has synchronized so far.
 

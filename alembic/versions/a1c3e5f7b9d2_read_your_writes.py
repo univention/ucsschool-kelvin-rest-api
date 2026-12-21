@@ -11,8 +11,9 @@ object's state, so the Kelvin DB never goes back to an older state.
 ``entry_csn`` uses the "C" collation: CSNs are compared as strings, and
 only a byte-wise collation orders them by time.
 
-The table starts empty. Objects already in the Kelvin DB get their version
-when the Kelvin DB is resynced.
+The table starts empty, and the objects already in the Kelvin DB need no
+resync: a claim for an object without a version stores one, so each object
+gets its version with its first change after the upgrade.
 
 Revision ID: a1c3e5f7b9d2
 Revises: e3d39f016714
