@@ -5,11 +5,18 @@ import sqlite3
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from copy import deepcopy
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import udm_samples
 from kelvin_connector.consumer import KelvinConnectorEventHandler, KelvinConsumerModule
-from kelvin_connector.models import UserProperties
+from kelvin_connector.models import (
+    GroupPayload,
+    SchoolPayload,
+    UserPayload,
+    UserProperties,
+)
 from kelvin_connector.sync import SynchronizationManager
 from provisioning_consumer_lib import AttributeMapping, UDMEventHandler
 from provisioning_consumer_lib.consumer import QueryEventObject
@@ -762,6 +769,97 @@ async def test_user_stored_before_the_versions_is_updated_and_deleted(
         await connection.execute(text("DELETE FROM object_version"))
     assert await handler.handle_event(_user_event(_user_at(uid, 6), None))
     assert await lastnames() == {}
+
+
+async def test_delete_event_removes_a_user_written_through_kelvin_since(
+    users: tuple[KelvinConnectorEventHandler, Lastnames],
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    assert await handler.handle_event(_user_event(None, _user_at(uid, 1)))
+    manager = cast(SynchronizationManager, handler.synchronization_manager)
+    written = UserPayload.model_validate(_user_at(uid, 2, "Kelvin"))
+    assert await manager.apply_user(written, create=False, direct=True)
+    assert await lastnames() == {uid: "Kelvin"}
+
+    assert await handler.handle_event(_user_event(_user_at(uid, 1), None))
+    assert await lastnames() == {}
+
+
+# ── UDM REST objects take the same path as events ────────────────────────────
+
+
+async def _stored_demo_objects(
+    school: AttributeMapping, student: AttributeMapping, school_class: AttributeMapping
+) -> tuple:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
+    event.listen(engine.sync_engine, "connect", _enable_foreign_keys)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    manager = SynchronizationManager(
+        storage_factory=build_kelvin_storage_session_factory(engine),
+        mapper_factory=sqlalchemy_mapper_factory,
+    )
+    try:
+        school_payload = SchoolPayload.model_validate(school)
+        assert await manager.apply_school(school_payload, create=True)
+        group_payload = GroupPayload.model_validate(school_class)
+        user_payload = UserPayload.model_validate(student)
+        assert await manager.apply_group(group_payload, create=True)
+        assert await manager.apply_user(user_payload, create=True)
+        async with manager.storage_factory.session_scope() as storage:
+            user = await storage.users.get(
+                user_payload.properties.univentionObjectIdentifier, load=LoadSpec.from_model(User)
+            )
+            group = await storage.groups.get(
+                group_payload.properties.univentionObjectIdentifier, load=LoadSpec.from_model(Group)
+            )
+            stored_school = await storage.schools.get(
+                school_payload.properties.univentionObjectIdentifier
+            )
+    finally:
+        await engine.dispose()
+    user_fields = (
+        "name",
+        "firstname",
+        "lastname",
+        "email",
+        "active",
+        "birthday",
+        "expiration_date",
+        "record_uid",
+        "source_uid",
+        "udm_properties",
+    )
+    return (
+        {field: getattr(user, field) for field in user_fields},
+        {
+            membership.school.name: sorted(g.name for g in membership.groups)
+            for membership in user.school_memberships.values()
+        },
+        {field: getattr(group, field) for field in ("name", "email", "description", "udm_properties")},
+        {
+            field: getattr(stored_school, field)
+            for field in (
+                "name",
+                "display_name",
+                "class_share_file_server",
+                "home_share_file_server",
+                "udm_properties",
+            )
+        },
+    )
+
+
+async def test_udm_rest_objects_are_stored_like_the_events_of_the_same_state() -> None:
+    from_events = await _stored_demo_objects(
+        udm_samples.SCHOOL_EVENT, udm_samples.STUDENT_EVENT, udm_samples.CLASS_EVENT
+    )
+    from_udm_rest = await _stored_demo_objects(
+        udm_samples.SCHOOL_UDM_REST, udm_samples.STUDENT_UDM_REST, udm_samples.CLASS_UDM_REST
+    )
+    assert from_udm_rest == from_events
+    assert from_events[1] == {"DEMOSCHOOL": ["DEMOSCHOOL-Democlass"]}
 
 
 # ── KelvinConsumerModule delivery policy ──────────────────────────────────────
