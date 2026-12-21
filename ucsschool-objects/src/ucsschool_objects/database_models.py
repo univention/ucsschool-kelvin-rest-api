@@ -425,6 +425,42 @@ class LegalGuardianAssociation(Base):
     )
 
 
+##########################
+##### Object versions #####
+##########################
+
+
+class ObjectVersion(Base):
+    """Highest ``entryCSN`` seen per LDAP object, and whether the object is deleted.
+
+    Kept apart from the object tables: a row outlives its object as the
+    tombstone that drops late writes for it, and it can exist for objects
+    that never had a row there (a delete seen before the create).
+
+    A delete event carries the last state the listener knew, which can be
+    older than a state Kelvin read back from UDM after its own write. So
+    deletes are compared with ``event_csn``, the newest ``entryCSN`` the
+    queue delivered, not with ``entry_csn``.
+    """
+
+    __tablename__: str = "object_version"
+
+    public_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, primary_key=True, info={"udm_attr": "univentionObjectIdentifier"}
+    )
+    # CSNs are compared as strings, which needs a byte-wise collation. SQLite
+    # compares byte-wise by default and has no collation named "C".
+    entry_csn: Mapped[str] = mapped_column(
+        String(64).with_variant(String(64, collation="C"), "postgresql"),
+        nullable=False,
+        info={"udm_attr": "entryCSN"},
+    )
+    deleted: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, default=False)
+    event_csn: Mapped[str | None] = mapped_column(
+        String(64).with_variant(String(64, collation="C"), "postgresql"), nullable=True
+    )
+
+
 #############################
 ##### DN mapping tables #####
 #############################

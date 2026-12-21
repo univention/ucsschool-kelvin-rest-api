@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ucsschool_objects.core.domain.models import Group, Role, School, User
 
     from .manager import Manager
+    from .object_versions import ObjectVersions
 
 
 class KelvinStorageSession(Protocol):
@@ -39,6 +40,12 @@ class KelvinStorageSession(Protocol):
     @property
     def users(self) -> Manager[User]:  # pragma: no cover
         """Manager for User objects bound to this transaction scope."""
+
+        ...
+
+    @property
+    def versions(self) -> ObjectVersions:  # pragma: no cover
+        """Version guard of the objects, bound to this transaction scope."""
 
         ...
 

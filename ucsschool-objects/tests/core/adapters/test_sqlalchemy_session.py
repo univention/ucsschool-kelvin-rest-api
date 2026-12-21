@@ -257,3 +257,21 @@ def test_build_engine_pre_pings_sqlite_file_connections(
     _ = build_engine(settings)
 
     assert captured["pool_pre_ping"] is True
+
+
+@pytest.mark.asyncio
+async def test_transaction_scope_commits_object_versions(
+    wired_storage_factory: KelvinSqlAlchemySessionFactory,
+) -> None:
+    public_id = uuid.uuid4()
+    csn = "20261220114102.043074Z#000000#000#000000"
+
+    async with wired_storage_factory.transaction_scope() as storage:
+        assert storage.versions is storage.versions
+        assert await storage.versions.claim(public_id, csn) is True
+
+    async with wired_storage_factory.session_scope() as storage:
+        stored = await storage.versions.get(public_id)
+
+    assert stored is not None
+    assert stored.entry_csn == csn

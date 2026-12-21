@@ -18,6 +18,7 @@ from .managers.group_manager import SQLAlchemyGroupManager
 from .managers.role_manager import SQLAlchemyRoleManager
 from .managers.school_manager import SQLAlchemySchoolManager
 from .managers.user_manager import SQLAlchemyUserManager
+from .object_versions import SQLAlchemyObjectVersions
 from .session import (
     DatabaseSettings,
     KelvinSqlAlchemySession,
@@ -35,6 +36,7 @@ __all__ = [
     "SQLAlchemyRoleManager",
     "SQLAlchemySchoolManager",
     "SQLAlchemyUserManager",
+    "SQLAlchemyObjectVersions",
     # Session / engine helpers
     "build_engine",
     "build_kelvin_storage_session_factory",

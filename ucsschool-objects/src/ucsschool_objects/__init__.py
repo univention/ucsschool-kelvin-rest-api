@@ -19,6 +19,7 @@ from ucsschool_objects.core.domain.errors import (
     EmptyOrClause,
     EntityNotFound,
     InvalidAnyRelatedClause,
+    InvalidEntryCSN,
     InvalidFilter,
     InvalidInFilter,
     InvalidJsonFilter,
@@ -48,6 +49,7 @@ from ucsschool_objects.core.domain.models import (
 from ucsschool_objects.core.domain.patch import track_changes
 from ucsschool_objects.core.domain.ports.dn_mapper import DNIDMapper, ObjectType
 from ucsschool_objects.core.domain.ports.manager import Manager
+from ucsschool_objects.core.domain.ports.object_versions import ObjectVersion, ObjectVersions
 from ucsschool_objects.core.domain.ports.unit_of_work import (
     KelvinStorageSession,
     KelvinStorageSessionFactory,
@@ -101,6 +103,7 @@ __all__ = [
     "EmptyOrClause",
     "EntityNotFound",
     "InvalidAnyRelatedClause",
+    "InvalidEntryCSN",
     "InvalidFilter",
     "InvalidInFilter",
     "InvalidJsonFilter",
@@ -118,6 +121,9 @@ __all__ = [
     "KelvinStorageSession",
     "KelvinStorageSessionFactory",
     "Manager",
+    "ObjectVersions",
+    # Object versions
+    "ObjectVersion",
     # DN Mapping
     "DNIDMapper",
     "ObjectType",
