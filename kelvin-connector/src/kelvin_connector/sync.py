@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import re
+from collections.abc import Callable
 from typing import Any, cast, final
 from uuid import UUID
 
@@ -508,6 +509,42 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             await self._remove(storage.users, "user", props.username, public_id)
             return True
 
+    async def remove_vanished_user(
+        self, public_id: UUID, name: str, entry_csn: str | None = None
+    ) -> None:
+        """Remove a user that is gone from UDM while its delete event is still to come.
+
+        Pass the user's last ``entryCSN`` before its deletion if it is known,
+        as Kelvin reads it before deleting a user: its tombstone keeps out every
+        queued event of the user, a create too. Without it the version is only
+        marked deleted, which keeps out the older modify events, and the
+        delete event writes the tombstone.
+        """
+        await self._remove_vanished(lambda storage: storage.users, "user", public_id, name, entry_csn)
+
+    async def _remove_vanished(
+        self,
+        objects: Callable[[KelvinStorageSession], Manager[Any]],
+        kind: str,
+        public_id: UUID,
+        name: str,
+        entry_csn: str | None,
+    ) -> None:
+        async with self.storage_factory.transaction_scope() as storage:
+            if entry_csn is None:
+                await storage.versions.mark_deleted(public_id)
+            elif not await storage.versions.tombstone(public_id, entry_csn):
+                logger.info(
+                    "Not removing {} {!r}: the Kelvin Database holds its deletion or a later state "
+                    + "(public_id={}, entryCSN={})",
+                    kind,
+                    name,
+                    public_id,
+                    entry_csn,
+                )
+                return
+            await self._remove(objects(storage), kind, name, public_id)
+
     @override
     async def handle_user_create(self, event: UserCreateEvent) -> None:
         await self.apply_user(event.new, create=True)
@@ -771,6 +808,12 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 return False
             await self._remove(storage.groups, "group", props.name, public_id)
             return True
+
+    async def remove_vanished_group(
+        self, public_id: UUID, name: str, entry_csn: str | None = None
+    ) -> None:
+        """Remove a group that is gone from UDM, as remove_vanished_user does for users."""
+        await self._remove_vanished(lambda storage: storage.groups, "group", public_id, name, entry_csn)
 
     @override
     async def handle_group_create(self, event: GroupCreateEvent) -> None:

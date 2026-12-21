@@ -91,6 +91,7 @@ def mock_storage():
     s.roles.search = AsyncMock(return_value=[])
     s.versions.claim = AsyncMock(return_value=True)
     s.versions.tombstone = AsyncMock(return_value=True)
+    s.versions.mark_deleted = AsyncMock(return_value=None)
     return s
 
 
