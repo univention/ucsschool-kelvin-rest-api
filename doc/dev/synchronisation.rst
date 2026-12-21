@@ -174,14 +174,14 @@ are handled for three object types, plus a special case:
      - ``handle_school_{create,modify,delete}``
    * - ``groups/group``
      - School class / workgroup
-     - ``handle_group_{create,modify,delete}``
+     - ``handle_group_{create,modify,delete,demote}``
    * - ``groups/group``
      - DC host groups (``OU…-DC-Edukativnetz`` / ``…-Verwaltungsnetz``)
      - ``handle_host_group_*`` — sets a school's
        ``educational_servers`` / ``administrative_servers``
    * - ``users/user``
      - User
-     - ``handle_user_{create,modify,delete}``
+     - ``handle_user_{create,modify,delete,demote}``
 
 Not everything is cached. The relevance filter requires a ``ucsschoolRole`` and:
 
@@ -201,7 +201,8 @@ The payload models live in ``kelvin-connector/src/kelvin_connector/models.py``
 ``univentionObjectIdentifier`` (a UUID), which becomes the Kelvin DB's ``public_id``.
 Each event carries a timestamp and a ``sequence_number`` plus the ``new`` and
 ``old`` object state. Deletes use a permissive payload that only requires the
-identifier, because a deleted object's remaining fields may be malformed.
+identifier and the ``entryCSN``, because a deleted object's remaining fields may be malformed.
+Every object state must carry its ``entryCSN``, which UCS 5.2-8 sends in all events.
 
 Two details worth knowing:
 
@@ -220,12 +221,33 @@ There is **no bidirectional conflict resolution, by design**. The model is
 strictly one-directional: LDAP / UDM is the single source of truth, and the
 connector only projects that state into the Kelvin DB.
 
-Consequently the effective strategy is **"LDAP always wins" / last-event-wins
-per object**, ordered by the Provisioning ``sequence_number``. When applying a
+Consequently the effective strategy is **"LDAP always wins" / newest-state-wins
+per object**, ordered by the object's ``entryCSN``. When applying a
 modify, the connector replaces the object's reference collections wholesale from
 the event's full state rather than merging. Simultaneous changes therefore do
-not produce a merge or a conflict record: the latest authoritative event
+not produce a merge or a conflict record: the newest authoritative state
 overwrites the row in the Kelvin DB.
+
+Version guard
+^^^^^^^^^^^^^
+
+Each handler first claims the object's version in the ``object_version`` table,
+in the same transaction as the write (see :doc:`database`),
+and skips the event with a log line if the claim fails:
+
+* A create or modify applies only if its ``entryCSN`` is newer than the stored one.
+  Redelivered, replayed and out-of-order events therefore can't overwrite a newer state.
+* A delete stores a tombstone with the deleted object's last ``entryCSN``
+  and removes the row only if the tombstone is newer than the stored version.
+  Only a create, such as a prefill or a restore from the recycle bin,
+  can bring back a deleted object, and only with a newer ``entryCSN``.
+* A user or group that loses its school role (``handle_*_demote``) is removed without a tombstone,
+  since it still exists in LDAP. It comes back with its next event that carries a school role.
+* A modify event whose ``univentionObjectIdentifier`` changed (a delete and a re-create of the same DN)
+  stores a tombstone for the old identifier and claims the new one like a create.
+* A DC host group has a version of its own, so its events don't compete with the school's events.
+* An object stored before the version guard existed has no version yet;
+  its first event stores one.
 
 .. note::
 
@@ -233,3 +255,6 @@ overwrites the row in the Kelvin DB.
    and no customer notification. If a Kelvin DB row ever diverges from LDAP, the
    remedy is a fresh event for that object (or a re-prefill of the subscription),
    not a conflict-resolution workflow.
+   A re-prefill sends each object with its current ``entryCSN``,
+   so it only replaces rows whose stored version is older.
+   To rewrite rows that already have the current version, empty the ``object_version`` table first.

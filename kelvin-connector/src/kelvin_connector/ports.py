@@ -8,6 +8,7 @@ from ucsschool_objects import DNIDMapper, KelvinStorageSession, KelvinStorageSes
 from .models import (
     GroupCreateEvent,
     GroupDeleteEvent,
+    GroupDemoteEvent,
     GroupModifyEvent,
     HostGroupCreateEvent,
     HostGroupDeleteEvent,
@@ -17,6 +18,7 @@ from .models import (
     SchoolModifyEvent,
     UserCreateEvent,
     UserDeleteEvent,
+    UserDemoteEvent,
     UserModifyEvent,
 )
 
@@ -34,6 +36,8 @@ class SynchronizationManagerProtocol(Protocol):  # pragma: no cover
 
     async def handle_user_replace(self, delete: UserDeleteEvent, modify: UserModifyEvent) -> None: ...
 
+    async def handle_user_demote(self, event: UserDemoteEvent) -> None: ...
+
     async def handle_group_create(self, event: GroupCreateEvent) -> None: ...
 
     async def handle_group_modify(self, event: GroupModifyEvent) -> None: ...
@@ -41,6 +45,8 @@ class SynchronizationManagerProtocol(Protocol):  # pragma: no cover
     async def handle_group_delete(self, event: GroupDeleteEvent) -> None: ...
 
     async def handle_group_replace(self, delete: GroupDeleteEvent, modify: GroupModifyEvent) -> None: ...
+
+    async def handle_group_demote(self, event: GroupDemoteEvent) -> None: ...
 
     async def handle_school_create(self, event: SchoolCreateEvent) -> None: ...
 

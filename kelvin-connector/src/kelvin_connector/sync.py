@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import re
-from typing import cast, final
+from typing import Any, cast, final
 from uuid import UUID
 
 from loguru import logger
@@ -19,6 +19,7 @@ from ucsschool_objects import (
     KelvinStorageSession,
     KelvinStorageSessionFactory,
     LoadSpec,
+    Manager,
     ObjectType,
     Operator,
     Or,
@@ -36,6 +37,7 @@ from kelvin_connector.consumer import HOST_GROUP_NAME_RE
 from kelvin_connector.models import (
     GroupCreateEvent,
     GroupDeleteEvent,
+    GroupDemoteEvent,
     GroupModifyEvent,
     GroupProperties,
     GuardianRole,
@@ -48,6 +50,7 @@ from kelvin_connector.models import (
     UcsschoolRole,
     UserCreateEvent,
     UserDeleteEvent,
+    UserDemoteEvent,
     UserModifyEvent,
     UserProperties,
 )
@@ -160,6 +163,63 @@ class SynchronizationManager(SynchronizationManagerProtocol):
     ) -> None:
         self.storage_factory = storage_factory
         self._mapper_factory = mapper_factory
+
+    # ── Version guard ───────────────────────────────────────────────────────
+
+    async def _claim(
+        self,
+        storage: KelvinStorageSession,
+        kind: str,
+        name: str,
+        public_id: UUID,
+        entry_csn: str,
+        *,
+        create: bool,
+    ) -> bool:
+        if await storage.versions.claim(public_id, entry_csn, create=create):
+            return True
+        logger.info(
+            "Ignoring outdated event for {} {!r}: the Kelvin Database holds a later version "
+            + "or its deletion (public_id={}, entryCSN={})",
+            kind,
+            name,
+            public_id,
+            entry_csn,
+        )
+        return False
+
+    async def _tombstone(
+        self,
+        storage: KelvinStorageSession,
+        kind: str,
+        name: str,
+        public_id: UUID,
+        last_entry_csn: str,
+    ) -> bool:
+        if await storage.versions.tombstone(public_id, last_entry_csn):
+            return True
+        logger.info(
+            "Ignoring outdated delete event for {} {!r}: the Kelvin Database holds this deletion "
+            + "or a later version (public_id={}, entryCSN={})",
+            kind,
+            name,
+            public_id,
+            last_entry_csn,
+        )
+        return False
+
+    async def _remove(self, manager: Manager[Any], kind: str, name: str, public_id: UUID) -> None:
+        try:
+            await manager.delete(public_id)
+        except EntityNotFound:
+            logger.info(
+                "{} {!r} not in the Kelvin Database, nothing to delete (public_id={})",
+                kind.capitalize(),
+                name,
+                public_id,
+            )
+            return
+        logger.info("{} {!r} deleted (public_id={})", kind.capitalize(), name, public_id)
 
     # ── Shared fetch helpers ────────────────────────────────────────────────
 
@@ -405,26 +465,56 @@ class SynchronizationManager(SynchronizationManagerProtocol):
 
     @override
     async def handle_user_create(self, event: UserCreateEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            mapper = self._mapper_factory(storage)
-            await self._handle_user_create(event, storage, mapper)
+            if await self._claim(
+                storage, "user", props.username, public_id, props.entryCSN, create=True
+            ):
+                await self._handle_user_create(event, storage, self._mapper_factory(storage))
 
     @override
     async def handle_user_modify(self, event: UserModifyEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            mapper = self._mapper_factory(storage)
-            await self._handle_user_modify(event, storage, mapper)
+            if await self._claim(
+                storage, "user", props.username, public_id, props.entryCSN, create=False
+            ):
+                await self._handle_user_modify(event, storage, self._mapper_factory(storage))
 
     @override
     async def handle_user_delete(self, event: UserDeleteEvent) -> None:
+        props = event.old.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_user_delete(event, storage)
+            if await self._tombstone(storage, "user", props.username, public_id, props.entryCSN):
+                await self._remove(storage.users, "user", props.username, public_id)
 
     @override
     async def handle_user_replace(self, delete: UserDeleteEvent, modify: UserModifyEvent) -> None:
+        old = delete.old.properties
+        new = modify.new.properties
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_user_delete(delete, storage)
-            await self._handle_user_modify(modify, storage, self._mapper_factory(storage))
+            if await self._tombstone(
+                storage, "user", old.username, old.univentionObjectIdentifier, old.entryCSN
+            ):
+                await self._remove(storage.users, "user", old.username, old.univentionObjectIdentifier)
+            # The new identifier is a new object, possibly one restored from the recycle bin.
+            if await self._claim(
+                storage, "user", new.username, new.univentionObjectIdentifier, new.entryCSN, create=True
+            ):
+                await self._handle_user_modify(modify, storage, self._mapper_factory(storage))
+
+    @override
+    async def handle_user_demote(self, event: UserDemoteEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
+        async with self.storage_factory.transaction_scope() as storage:
+            if await self._claim(
+                storage, "user", props.username, public_id, props.entryCSN, create=False
+            ):
+                await self._remove(storage.users, "user", props.username, public_id)
 
     async def _handle_user_create(
         self, event: UserCreateEvent, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -522,19 +612,6 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     user_props.username,
                     public_id,
                 )
-
-    async def _handle_user_delete(self, event: UserDeleteEvent, storage: KelvinStorageSession) -> None:
-        public_id = event.old.properties.univentionObjectIdentifier
-        try:
-            await storage.users.delete(public_id)
-        except EntityNotFound:
-            logger.info(
-                "User {!r} not found on delete event, ignoring (public_id={})",
-                event.old.properties.username,
-                public_id,
-            )
-            return
-        logger.info("User {!r} deleted (public_id={})", event.old.properties.username, public_id)
 
     async def _handle_user_modify(
         self, event: UserModifyEvent, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -637,26 +714,49 @@ class SynchronizationManager(SynchronizationManagerProtocol):
 
     @override
     async def handle_group_create(self, event: GroupCreateEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            mapper = self._mapper_factory(storage)
-            await self._handle_group_create(event, storage, mapper)
+            if await self._claim(storage, "group", props.name, public_id, props.entryCSN, create=True):
+                await self._handle_group_create(event, storage, self._mapper_factory(storage))
 
     @override
     async def handle_group_modify(self, event: GroupModifyEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            mapper = self._mapper_factory(storage)
-            await self._handle_group_modify(event, storage, mapper)
+            if await self._claim(storage, "group", props.name, public_id, props.entryCSN, create=False):
+                await self._handle_group_modify(event, storage, self._mapper_factory(storage))
 
     @override
     async def handle_group_delete(self, event: GroupDeleteEvent) -> None:
+        props = event.old.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_group_delete(event, storage)
+            if await self._tombstone(storage, "group", props.name, public_id, props.entryCSN):
+                await self._remove(storage.groups, "group", props.name, public_id)
 
     @override
     async def handle_group_replace(self, delete: GroupDeleteEvent, modify: GroupModifyEvent) -> None:
+        old = delete.old.properties
+        new = modify.new.properties
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_group_delete(delete, storage)
-            await self._handle_group_modify(modify, storage, self._mapper_factory(storage))
+            if await self._tombstone(
+                storage, "group", old.name, old.univentionObjectIdentifier, old.entryCSN
+            ):
+                await self._remove(storage.groups, "group", old.name, old.univentionObjectIdentifier)
+            if await self._claim(
+                storage, "group", new.name, new.univentionObjectIdentifier, new.entryCSN, create=True
+            ):
+                await self._handle_group_modify(modify, storage, self._mapper_factory(storage))
+
+    @override
+    async def handle_group_demote(self, event: GroupDemoteEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
+        async with self.storage_factory.transaction_scope() as storage:
+            if await self._claim(storage, "group", props.name, public_id, props.entryCSN, create=False):
+                await self._remove(storage.groups, "group", props.name, public_id)
 
     async def _handle_group_create(
         self, event: GroupCreateEvent, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -766,19 +866,6 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     group_props.name,
                     public_id,
                 )
-
-    async def _handle_group_delete(self, event: GroupDeleteEvent, storage: KelvinStorageSession) -> None:
-        public_id = event.old.properties.univentionObjectIdentifier
-        try:
-            await storage.groups.delete(public_id)
-        except EntityNotFound:
-            logger.info(
-                "Group {!r} not found on delete event, ignoring (public_id={})",
-                event.old.properties.name,
-                public_id,
-            )
-            return
-        logger.info("Group {!r} deleted (public_id={})", event.old.properties.name, public_id)
 
     async def _handle_group_modify(
         self, event: GroupModifyEvent, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -901,26 +988,41 @@ class SynchronizationManager(SynchronizationManagerProtocol):
 
     @override
     async def handle_school_create(self, event: SchoolCreateEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            mapper = self._mapper_factory(storage)
-            await self._handle_school_create(event, storage, mapper)
+            if await self._claim(storage, "school", props.name, public_id, props.entryCSN, create=True):
+                await self._handle_school_create(event, storage, self._mapper_factory(storage))
 
     @override
     async def handle_school_modify(self, event: SchoolModifyEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            mapper = self._mapper_factory(storage)
-            await self._handle_school_modify(event, storage, mapper)
+            if await self._claim(storage, "school", props.name, public_id, props.entryCSN, create=False):
+                await self._handle_school_modify(event, storage, self._mapper_factory(storage))
 
     @override
     async def handle_school_delete(self, event: SchoolDeleteEvent) -> None:
+        props = event.old.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_school_delete(event, storage)
+            if await self._tombstone(storage, "school", props.name, public_id, props.entryCSN):
+                await self._remove(storage.schools, "school", props.name, public_id)
 
     @override
     async def handle_school_replace(self, delete: SchoolDeleteEvent, modify: SchoolModifyEvent) -> None:
+        old = delete.old.properties
+        new = modify.new.properties
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_school_delete(delete, storage)
-            await self._handle_school_modify(modify, storage, self._mapper_factory(storage))
+            if await self._tombstone(
+                storage, "school", old.name, old.univentionObjectIdentifier, old.entryCSN
+            ):
+                await self._remove(storage.schools, "school", old.name, old.univentionObjectIdentifier)
+            if await self._claim(
+                storage, "school", new.name, new.univentionObjectIdentifier, new.entryCSN, create=True
+            ):
+                await self._handle_school_modify(modify, storage, self._mapper_factory(storage))
 
     async def _handle_school_create(
         self, event: SchoolCreateEvent, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -978,21 +1080,6 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     public_id,
                 )
 
-    async def _handle_school_delete(
-        self, event: SchoolDeleteEvent, storage: KelvinStorageSession
-    ) -> None:
-        public_id = event.old.properties.univentionObjectIdentifier
-        try:
-            await storage.schools.delete(public_id)
-        except EntityNotFound:
-            logger.info(
-                "School {!r} not found on delete event, ignoring (public_id={})",
-                event.old.properties.name,
-                public_id,
-            )
-            return
-        logger.info("School {!r} deleted (public_id={})", event.old.properties.name, public_id)
-
     async def _handle_school_modify(
         self, event: SchoolModifyEvent, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
@@ -1044,12 +1131,22 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
 
     async def handle_host_group_create(self, event: HostGroupCreateEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_host_group_change(event, storage)
+            if await self._claim(
+                storage, "host group", props.name, public_id, props.entryCSN, create=True
+            ):
+                await self._handle_host_group_change(event, storage)
 
     async def handle_host_group_modify(self, event: HostGroupModifyEvent) -> None:
+        props = event.new.properties
+        public_id = props.univentionObjectIdentifier
         async with self.storage_factory.transaction_scope() as storage:
-            await self._handle_host_group_change(event, storage)
+            if await self._claim(
+                storage, "host group", props.name, public_id, props.entryCSN, create=False
+            ):
+                await self._handle_host_group_change(event, storage)
 
     async def _handle_host_group_change(
         self, event: HostGroupModifyEvent | HostGroupCreateEvent, storage: KelvinStorageSession
@@ -1123,10 +1220,13 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
 
     async def handle_host_group_delete(self, event: HostGroupDeleteEvent) -> None:
-        # A deleted DC host group means the school no longer has those servers;
-        # clear them so the cache does not keep stale entries (v1 reads the
-        # group's members live and reports none once it is gone).
+        props = event.old.properties
         async with self.storage_factory.transaction_scope() as storage:
-            await self._set_school_servers(
-                event.old.properties.name, set(), storage, missing_school_ok=True
-            )
+            if not await self._tombstone(
+                storage, "host group", props.name, props.univentionObjectIdentifier, props.entryCSN
+            ):
+                return
+            # A deleted DC host group means the school no longer has those servers;
+            # clear them so the cache does not keep stale entries (v1 reads the
+            # group's members live and reports none once it is gone).
+            await self._set_school_servers(props.name, set(), storage, missing_school_ok=True)

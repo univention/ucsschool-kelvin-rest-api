@@ -13,6 +13,7 @@ models used by the adapters and is not part of the public API. Its contents
 may change without notice.
 """
 
+from ucsschool_objects.core.domain.entry_csn import validate_entry_csn
 from ucsschool_objects.core.domain.errors import (
     CorelibError,
     EmptyAndClause,
@@ -124,6 +125,7 @@ __all__ = [
     "ObjectVersions",
     # Object versions
     "ObjectVersion",
+    "validate_entry_csn",
     # DN Mapping
     "DNIDMapper",
     "ObjectType",
