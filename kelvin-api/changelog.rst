@@ -38,6 +38,15 @@ and values of these variables that are set inside the container with ``ucr set``
    and answer with all users, without an error.
    Upgrade all Kelvin instances in the domain before clients use the ``roles`` parameter.
 
+.. important::
+
+   Update the UCS host to at least UCS ``5.2-8`` before installing or upgrading the app.
+
+* Changed: The UCS host must be updated to at least UCS ``5.2-8``.
+  The Kelvin Connector applies the changes of an object in the order of the object's ``entryCSN``,
+  which the Provisioning Service sends in its events from this version on.
+  An event that is older than the state in the Kelvin DB is ignored,
+  so a late or repeated event no longer overwrites a newer state or brings back a deleted object (Issue #299).
 * Changed: The UCR variables of the host that the Kelvin REST API uses are synchronized into the Docker container every time the container starts,
   including restarts, reinitializations, and upgrades of the app.
   Before, the join script copied only some of them once, and an upgrade restored outdated values.
