@@ -3,9 +3,19 @@
 
 import logging
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from ucsschool_objects import (
     Filter,
     KelvinStorageSession,
@@ -18,13 +28,18 @@ from ucsschool_objects.core.adapters.sqlalchemy import (
 )
 from ucsschool_objects.core.domain.ports.dn_mapper import ObjectType
 
+from udm_rest_client import UDM
+
+from ...direct_write import DirectWriter
 from ...ldap import LdapUser
-from ...service.dependency import get_storage_session
-from ...token_auth import get_kelvin_reader
+from ...service.dependency import get_direct_writer, get_storage_session
+from ...token_auth import get_kelvin_admin, get_kelvin_reader
 from ...urls import cached_url_for
+from ..v1.base import get_logger as v1_get_logger, udm_ctx
 from ..v1.school import (
+    SchoolCreateModel,
     SchoolModel,
-    school_create,
+    school_create as v1_school_create,
     school_exists as v1_school_exists,
     school_get as v1_school_get,
     school_search as v1_school_search,
@@ -150,6 +165,31 @@ async def school_exists(
     )
     return Response(status_code=status.HTTP_200_OK if results else status.HTTP_404_NOT_FOUND)
 
+
+async def school_create(
+    school: SchoolCreateModel,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    alter_dhcpd_base: Optional[bool] = None,
+    udm: UDM = Depends(udm_ctx),
+    logger: logging.Logger = Depends(v1_get_logger),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> SchoolModel:
+    # The school's servers come from its DC host groups, separate objects whose
+    # events fill them in later.
+    return await writer.write_through(
+        "school create",
+        None,
+        lambda: v1_school_create(
+            school, request, background_tasks, alter_dhcpd_base, udm, logger, authenticated_user
+        ),
+        lambda result, _: writer.school_created(udm, dn=result.dn),
+    )
+
+
+# Set before the route is added: FastAPI reads the description from it then.
+school_create.__doc__ = v1_school_create.__doc__
 
 router.add_api_route(
     "/",

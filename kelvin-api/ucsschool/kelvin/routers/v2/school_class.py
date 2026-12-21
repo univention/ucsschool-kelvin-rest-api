@@ -6,7 +6,7 @@ from functools import lru_cache
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from ucsschool_objects import (
     Filter,
     Group,
@@ -20,17 +20,23 @@ from ucsschool_objects.core.adapters.sqlalchemy import (
 )
 from ucsschool_objects.core.domain.ports.dn_mapper import ObjectType
 
+from udm_rest_client import UDM
+
+from ...direct_write import DirectWriter
 from ...ldap import LdapUser
-from ...service.dependency import get_storage_session
-from ...token_auth import get_kelvin_reader
+from ...service.dependency import get_direct_writer, get_storage_session
+from ...token_auth import get_kelvin_admin, get_kelvin_reader
 from ...urls import cached_url_for
+from ..v1.base import get_logger as v1_get_logger, udm_ctx
 from ..v1.school_class import (
+    SchoolClassCreateModel,
     SchoolClassModel,
-    complete_update,
-    create,
-    delete,
+    SchoolClassPatchDocument,
+    complete_update as v1_complete_update,
+    create as v1_create,
+    delete as v1_delete,
     get as v1_get,
-    partial_update,
+    partial_update as v1_partial_update,
     search as v1_search,
 )
 from ._filters import group_search_query as _group_search_query
@@ -233,6 +239,84 @@ async def get(
     logger.debug("v2 school_class get: %r in school %r", class_name, school)
     return await _group_to_school_class_model(results[0], request, session)
 
+
+async def create(
+    school_class: SchoolClassCreateModel,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    logger: logging.Logger = Depends(v1_get_logger),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> SchoolClassModel:
+    return await writer.write_group(
+        "school_class create",
+        udm,
+        None,
+        lambda: v1_create(school_class, request, udm, logger, authenticated_user),
+    )
+
+
+async def partial_update(
+    class_name: str,
+    school: str,
+    school_class: SchoolClassPatchDocument,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    logger: logging.Logger = Depends(v1_get_logger),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> SchoolClassModel:
+    return await writer.write_group(
+        "school_class partial_update",
+        udm,
+        f"{school}-{class_name}",
+        lambda: v1_partial_update(
+            class_name, school, school_class, request, udm, logger, authenticated_user
+        ),
+    )
+
+
+async def complete_update(
+    class_name: str,
+    school: str,
+    school_class: SchoolClassCreateModel,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    logger: logging.Logger = Depends(v1_get_logger),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> SchoolClassModel:
+    return await writer.write_group(
+        "school_class complete_update",
+        udm,
+        f"{school}-{class_name}",
+        lambda: v1_complete_update(
+            class_name, school, school_class, request, udm, logger, authenticated_user
+        ),
+    )
+
+
+async def delete(
+    class_name: str,
+    school: str,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> Response:
+    return await writer.delete_group(
+        "school_class delete",
+        udm,
+        f"{school}-{class_name}",
+        lambda: v1_delete(class_name, school, request, udm, authenticated_user),
+    )
+
+
+# Set before the routes are added: FastAPI reads the description from them then.
+create.__doc__ = v1_create.__doc__
+partial_update.__doc__ = v1_partial_update.__doc__
+complete_update.__doc__ = v1_complete_update.__doc__
+delete.__doc__ = v1_delete.__doc__
 
 router.add_api_route(
     "/",

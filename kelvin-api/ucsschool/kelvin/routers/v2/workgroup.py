@@ -6,7 +6,7 @@ from functools import lru_cache
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from ucsschool_objects import (
     Filter,
     Group,
@@ -21,17 +21,23 @@ from ucsschool_objects.core.adapters.sqlalchemy import (
 )
 from ucsschool_objects.core.domain.ports.dn_mapper import ObjectType
 
+from udm_rest_client import UDM
+
+from ...direct_write import DirectWriter
 from ...ldap import LdapUser
-from ...service.dependency import get_storage_session
-from ...token_auth import get_kelvin_reader
+from ...service.dependency import get_direct_writer, get_storage_session
+from ...token_auth import get_kelvin_admin, get_kelvin_reader
 from ...urls import cached_url_for
+from ..v1.base import get_logger as v1_get_logger, udm_ctx
 from ..v1.workgroup import (
+    WorkGroupCreateModel,
     WorkGroupModel,
-    complete_update,
-    create,
-    delete,
+    WorkGroupPatchDocument,
+    complete_update as v1_complete_update,
+    create as v1_create,
+    delete as v1_delete,
     get as v1_get,
-    partial_update,
+    partial_update as v1_partial_update,
     search as v1_search,
 )
 from ._filters import group_search_query as _group_search_query
@@ -271,6 +277,84 @@ async def get(
     logger.debug("v2 workgroup get: %r in school %r", workgroup_name, school)
     return await _group_to_workgroup_model(results[0], request, session)
 
+
+async def create(
+    workgroup: WorkGroupCreateModel,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    logger: logging.Logger = Depends(v1_get_logger),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> WorkGroupModel:
+    return await writer.write_group(
+        "workgroup create",
+        udm,
+        None,
+        lambda: v1_create(workgroup, request, udm, logger, authenticated_user),
+    )
+
+
+async def partial_update(
+    workgroup_name: str,
+    school: str,
+    workgroup: WorkGroupPatchDocument,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    logger: logging.Logger = Depends(v1_get_logger),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> WorkGroupModel:
+    return await writer.write_group(
+        "workgroup partial_update",
+        udm,
+        f"{school}-{workgroup_name}",
+        lambda: v1_partial_update(
+            workgroup_name, school, workgroup, request, udm, logger, authenticated_user
+        ),
+    )
+
+
+async def complete_update(
+    workgroup_name: str,
+    school: str,
+    workgroup: WorkGroupCreateModel,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    logger: logging.Logger = Depends(v1_get_logger),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> WorkGroupModel:
+    return await writer.write_group(
+        "workgroup complete_update",
+        udm,
+        f"{school}-{workgroup_name}",
+        lambda: v1_complete_update(
+            workgroup_name, school, workgroup, request, udm, logger, authenticated_user
+        ),
+    )
+
+
+async def delete(
+    workgroup_name: str,
+    school: str,
+    request: Request,
+    udm: UDM = Depends(udm_ctx),
+    authenticated_user: LdapUser = Depends(get_kelvin_admin),
+    writer: DirectWriter = Depends(get_direct_writer),
+) -> Response:
+    return await writer.delete_group(
+        "workgroup delete",
+        udm,
+        f"{school}-{workgroup_name}",
+        lambda: v1_delete(workgroup_name, school, request, udm, authenticated_user),
+    )
+
+
+# Set before the routes are added: FastAPI reads the description from them then.
+create.__doc__ = v1_create.__doc__
+partial_update.__doc__ = v1_partial_update.__doc__
+complete_update.__doc__ = v1_complete_update.__doc__
+delete.__doc__ = v1_delete.__doc__
 
 router.add_api_route(
     "/",

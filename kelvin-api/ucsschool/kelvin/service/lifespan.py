@@ -8,15 +8,18 @@ from typing import AsyncIterator, Callable
 
 import orjson
 from fastapi import FastAPI, HTTPException
+from kelvin_connector.sync import SynchronizationManager
 from psycopg.types.json import set_json_loads
 from ucsschool_objects.core.adapters.sqlalchemy import (
     DatabaseSettings,
     build_engine,
     build_kelvin_storage_session_factory,
+    sqlalchemy_mapper_factory,
 )
 
 from ..config import UDM_MAPPING_CONFIG, load_configurations
 from ..database import get_database_url
+from ..direct_write import DirectWriter
 from ..import_config import get_import_config
 from .dependency import check_db_compatibility
 from .log import setup_logging
@@ -73,7 +76,12 @@ def build_app_lifespan(logger: logging.Logger) -> Callable[[FastAPI], AbstractAs
         settings = DatabaseSettings(url=get_database_url())
         engine = build_engine(settings)
         app.state.db_engine = engine
-        app.state.storage_session_factory = build_kelvin_storage_session_factory(engine)
+        storage_session_factory = build_kelvin_storage_session_factory(engine)
+        app.state.storage_session_factory = storage_session_factory
+        app.state.direct_writer = DirectWriter(
+            storage_session_factory,
+            SynchronizationManager(storage_session_factory, sqlalchemy_mapper_factory),
+        )
 
         # A separate engine/pool dedicated to /health: business traffic never
         # checks out a connection from it, so a timeout on it can only mean
