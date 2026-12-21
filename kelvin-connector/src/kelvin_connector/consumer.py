@@ -21,6 +21,7 @@ from kelvin_connector.models import (
     DeletePayload,
     GroupCreateEvent,
     GroupDeleteEvent,
+    GroupDemoteEvent,
     GroupModifyEvent,
     GroupPayload,
     HostGroupCreateEvent,
@@ -33,6 +34,7 @@ from kelvin_connector.models import (
     SchoolPayload,
     UserCreateEvent,
     UserDeleteEvent,
+    UserDemoteEvent,
     UserModifyEvent,
     UserPayload,
 )
@@ -93,6 +95,14 @@ class KelvinConnectorEventHandler(UDMEventHandler):
                 )
                 return False
             case ObjectType.USERS:
+                if not roles:
+                    logger.info(
+                        "Skipping event {}: Object is not a school user. object_type={}, name={}",
+                        seq_num,
+                        object_type,
+                        name,
+                    )
+                    return False
                 # Exam users are temporary copies (created under cn=examusers
                 # for the duration of an exam, then deleted). They are
                 # intentionally not cached.
@@ -137,12 +147,18 @@ class KelvinConnectorEventHandler(UDMEventHandler):
         body_old: AttributeMapping | None = body.get("old")
         dn: str = cast(str, (body_new or body_old or {}).get("dn", ""))
 
-        # Provisioning omits an empty ucsschoolRole, so a promotion or demotion
-        # carries the roles on one side only.
+        # An object without a school role has an empty or no ucsschoolRole, so a
+        # promotion or demotion carries the roles on one side only.
         match (properties_old, properties_new):
-            case (_, {"ucsschoolRole": roles} as properties):
+            case (_, {"ucsschoolRole": [_, *_] as roles} as properties) | (
+                {"ucsschoolRole": [_, *_] as roles} as properties,
+                _,
+            ):
                 return self._filter(topic, roles, seq_num, str(properties.get("name", "")))
-            case ({"ucsschoolRole": roles} as properties, _):
+            case (_, {"ucsschoolRole": roles} as properties) | (
+                {"ucsschoolRole": roles} as properties,
+                _,
+            ):
                 return self._filter(topic, roles, seq_num, str(properties.get("name", "")))
             case _:
                 self.logger.info(
@@ -293,15 +309,17 @@ class KelvinConnectorEventHandler(UDMEventHandler):
         public_id: str = cast(str, new_properties.get("univentionObjectIdentifier", ""))
         seq_num = metadata["sequence_number"]
         is_host_group = HOST_GROUP_NAME_RE.match(new["properties"].get("name", ""))
+        deleted = self._merged_delete(metadata, old, new)
         if (
             new["objectType"] in (ObjectType.USERS, ObjectType.GROUPS)
             and not is_host_group
-            and "ucsschoolRole" not in new_properties
+            and not new_properties.get("ucsschoolRole")
         ):
-            # Demoted: no longer a school object, and its payload model requires a role.
-            await self._handle_remove(metadata, old)
+            if deleted:
+                await self._handle_remove(metadata, old)
+            else:
+                await self._handle_demote(metadata, new)
             return
-        deleted = self._merged_delete(metadata, old, new)
         match new["objectType"]:
             case ObjectType.USERS:
                 modify = UserModifyEvent(
@@ -324,14 +342,25 @@ class KelvinConnectorEventHandler(UDMEventHandler):
                 )
             case ObjectType.GROUPS:
                 if HOST_GROUP_NAME_RE.match(new["properties"].get("name", "")):
-                    # The servers are keyed by group name, so a re-created group needs no delete.
-                    await self.synchronization_manager.handle_host_group_modify(
-                        HostGroupModifyEvent(
-                            timestamp=metadata["ts"],
-                            sequence_number=seq_num,
-                            new=HostGroupPayload.model_validate(new),
+                    # The servers are keyed by group name, so a re-created group needs no delete,
+                    # but its new identifier must be claimed by a create, which may revive
+                    # a group restored from the recycle bin.
+                    if deleted:
+                        await self.synchronization_manager.handle_host_group_create(
+                            HostGroupCreateEvent(
+                                timestamp=metadata["ts"],
+                                sequence_number=seq_num,
+                                new=HostGroupPayload.model_validate(new),
+                            )
                         )
-                    )
+                    else:
+                        await self.synchronization_manager.handle_host_group_modify(
+                            HostGroupModifyEvent(
+                                timestamp=metadata["ts"],
+                                sequence_number=seq_num,
+                                new=HostGroupPayload.model_validate(new),
+                            )
+                        )
                     self.logger.info(
                         "Modify host_group event processed: dn={}, public_id={}, seq_num={}",
                         dn,
@@ -389,6 +418,28 @@ class KelvinConnectorEventHandler(UDMEventHandler):
                     old,
                     new,
                 )
+
+    async def _handle_demote(self, metadata: Metadata, new: AttributeMapping) -> None:
+        # Its payload model requires a school role, which a demoted object no longer has.
+        payload = DeletePayload.model_validate(new)
+        seq_num = metadata["sequence_number"]
+        if new["objectType"] == ObjectType.USERS:
+            kind = "user"
+            await self.synchronization_manager.handle_user_demote(
+                UserDemoteEvent(timestamp=metadata["ts"], sequence_number=seq_num, new=payload)
+            )
+        else:
+            kind = "group"
+            await self.synchronization_manager.handle_group_demote(
+                GroupDemoteEvent(timestamp=metadata["ts"], sequence_number=seq_num, new=payload)
+            )
+        self.logger.info(
+            "Demote {} event processed: dn={}, public_id={}, seq_num={}",
+            kind,
+            payload.dn,
+            payload.properties.univentionObjectIdentifier,
+            seq_num,
+        )
 
     @override
     async def _handle_remove(self, metadata: Metadata, old: AttributeMapping) -> None:

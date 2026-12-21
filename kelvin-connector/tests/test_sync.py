@@ -12,6 +12,7 @@ from kelvin_connector.models import (
     EventBase,
     GroupCreateEvent,
     GroupDeleteEvent,
+    GroupDemoteEvent,
     GroupModifyEvent,
     GroupPayload,
     GroupProperties,
@@ -28,6 +29,7 @@ from kelvin_connector.models import (
     UcsschoolRole,
     UserCreateEvent,
     UserDeleteEvent,
+    UserDemoteEvent,
     UserModifyEvent,
     UserPayload,
     UserProperties,
@@ -53,6 +55,7 @@ from ucsschool_objects.core.domain.models import (
 )
 
 _TS = "2024-01-01T00:00:00"
+_CSN = "20240101000000.000000Z#000000#000#000000"
 
 
 def _assert_fully_loaded(created):
@@ -76,6 +79,7 @@ def _user_create_event(uid, extra_props=None, dn="uid=testuser,cn=users,dc=test"
     props = UserProperties.model_validate(
         dict(
             univentionObjectIdentifier=uid,
+            entryCSN=_CSN,
             username="testuser",
             firstname="Test",
             lastname="User",
@@ -106,6 +110,7 @@ def _user_modify_event(uid, extra_props=None, dn="uid=testuser,cn=users,dc=test"
     props = UserProperties.model_validate(
         dict(
             univentionObjectIdentifier=uid,
+            entryCSN=_CSN,
             username="testuser",
             firstname="Test",
             lastname="User",
@@ -138,7 +143,9 @@ def _user_delete_event(uid):
             id="testuser",
             objectType="users/user",
             position="cn=users,dc=test",
-            properties=DeletedObjectProperties(univentionObjectIdentifier=uid, username="testuser"),
+            properties=DeletedObjectProperties(
+                univentionObjectIdentifier=uid, entryCSN=_CSN, username="testuser"
+            ),
         ),
     )
 
@@ -150,6 +157,7 @@ def _group_create_event(uid, name="testschool-group", extra_props=None):
     objectType = "groups/group"
     props = GroupProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
         ucsschoolRole=[UcsschoolRole(role="school_class", context="school", school="testschool")],
         allowedEmailUsers=[],
@@ -174,6 +182,7 @@ def _group_modify_event(uid, name="testschool-group", extra_props=None):
     objectType = "groups/group"
     props = GroupProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
         ucsschoolRole=[UcsschoolRole(role="school_class", context="school", school="testschool")],
         allowedEmailUsers=[],
@@ -195,6 +204,7 @@ def _group_delete_event(uid, name="testschool-group"):
     dn = f"cn={name},cn=klassen,dc=test"
     props = DeletedObjectProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
     )
     return GroupDeleteEvent(
@@ -210,6 +220,7 @@ def _school_create_event(uid, name="testschool", extra_props=None):
     dn = f"ou={name},dc=test"
     props = SchoolProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
         displayName=f"{name} Display",
     )
@@ -228,6 +239,7 @@ def _school_modify_event(uid, name="testschool", extra_props=None):
     dn = f"ou={name},dc=test"
     props = SchoolProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
         displayName=f"{name} Display",
     )
@@ -246,6 +258,7 @@ def _school_delete_event(uid, name="testschool"):
     dn = f"ou={name},dc=test"
     props = DeletedObjectProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
     )
     return SchoolDeleteEvent(
@@ -261,6 +274,7 @@ def _host_group_create_event(uid, name="OUdemoschool-DC-Edukativnetz", hosts=Non
     dn = f"cn={name},cn=ucsschool,cn=groups,dc=test"
     props = HostGroupProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
         description="DC host group",
         hosts=hosts or [],
@@ -282,6 +296,7 @@ def _host_group_modify_event(uid, name="OUdemoschool-DC-Verwaltungsnetz", hosts=
     dn = f"cn={name},cn=ucsschool,cn=groups,dc=test"
     props = HostGroupProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
         description="DC host group",
         hosts=hosts or [],
@@ -303,6 +318,7 @@ def _host_group_delete_event(uid, name="OUdemoschool-DC-Edukativnetz"):
     dn = f"cn={name},cn=ucsschool,cn=groups,dc=test"
     props = HostGroupProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name=name,
         description="DC host group",
         hosts=[],
@@ -461,6 +477,7 @@ def test_guardian_role_validator_accepts_pre_parsed_object():
     guardian = GuardianRole(app="myapp", namespace="ns", role_name="admin")
     group_props = GroupProperties(
         univentionObjectIdentifier=uuid.uuid4(),
+        entryCSN=_CSN,
         name="testschool-group",
         ucsschoolRole=[UcsschoolRole(role="school_class", context="school", school="testschool")],
         allowedEmailUsers=[],
@@ -478,6 +495,7 @@ def test_ucsschool_role_validator_skips_malformed_role_strings():
     props = UserProperties.model_validate(
         dict(
             univentionObjectIdentifier=uuid.uuid4(),
+            entryCSN=_CSN,
             username="testuser",
             firstname="Test",
             lastname="User",
@@ -502,6 +520,7 @@ def test_ucsschool_role_validator_rejects_user_without_any_parseable_role():
 
     properties = dict(
         univentionObjectIdentifier=uuid.uuid4(),
+        entryCSN=_CSN,
         username="testuser",
         firstname="Test",
         lastname="User",
@@ -523,6 +542,7 @@ def test_ucsschool_role_validator_accepts_pre_parsed_object():
     role = UcsschoolRole(role="teacher", context="school", school="testschool")
     user_props = UserProperties(
         univentionObjectIdentifier=uuid.uuid4(),
+        entryCSN=_CSN,
         username="testuser",
         firstname="Test",
         lastname="User",
@@ -541,6 +561,7 @@ def test_ucsschool_role_validator_accepts_pre_parsed_object():
     assert user_props.ucsschoolRole == [role]
     group_props = GroupProperties(
         univentionObjectIdentifier=uuid.uuid4(),
+        entryCSN=_CSN,
         name="testschool-group",
         ucsschoolRole=[role],
         allowedEmailUsers=[],
@@ -693,6 +714,7 @@ async def test_handle_user_create_generates_record_uid_and_source_uid(
     mock_storage.schools.search.return_value = [school]
     props = UserProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         username="autouser",
         firstname="Auto",
         lastname="User",
@@ -762,6 +784,7 @@ async def test_handle_user_modify_skips_modify_when_patch_is_empty(manager, mock
 
     props = UserProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         username="testuser",
         firstname="Test",
         lastname="User",
@@ -982,6 +1005,7 @@ async def test_handle_user_modify_generates_record_uid_and_source_uid(
 
     props = UserProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         username="testuser",
         firstname="Test",
         lastname="User",
@@ -1022,6 +1046,7 @@ def test_apply_user_changes_covers_all_branches(manager):
 
     user_props = UserProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         username="newname",
         firstname="Test",
         lastname="User",
@@ -1226,6 +1251,7 @@ async def test_handle_group_modify_skips_modify_when_patch_is_empty(manager, moc
 
     props = GroupProperties(
         univentionObjectIdentifier=uid,
+        entryCSN=_CSN,
         name="testschool-group",
         ucsschoolRole=[UcsschoolRole(role="school_class", context="school", school="testschool")],
         allowedEmailUsers=[],
@@ -1258,6 +1284,7 @@ def test_apply_group_changes_school_not_found_leaves_school_unmodified(manager):
 
     group_props = GroupProperties(
         univentionObjectIdentifier=uuid.uuid4(),
+        entryCSN=_CSN,
         name="testschool-group",
         ucsschoolRole=[UcsschoolRole(role="school_class", context="school", school="testschool")],
         allowedEmailUsers=[],
@@ -1290,6 +1317,7 @@ def test_apply_group_changes_updates_name_and_email(manager):
 
     group_props = GroupProperties(
         univentionObjectIdentifier=uuid.uuid4(),
+        entryCSN=_CSN,
         name="testschool-newgroup",
         ucsschoolRole=[UcsschoolRole(role="school_class", context="school", school="testschool")],
         allowedEmailUsers=[],
@@ -1738,8 +1766,33 @@ async def test_handle_replace_deletes_old_and_modifies_new(
     objects = getattr(mock_storage, f"{kind}s")
     objects.get.side_effect = EntityNotFound(kind, str(_NEW_ID))
     await getattr(manager, f"handle_{kind}_replace")(delete, modify)
+    mock_storage.versions.tombstone.assert_awaited_once_with(_OLD_ID, _CSN)
+    mock_storage.versions.claim.assert_awaited_once_with(_NEW_ID, _CSN, create=True)
     objects.delete.assert_called_once_with(_OLD_ID)
     assert objects.get.call_args.args == (_NEW_ID,)
+
+
+@pytest.mark.parametrize("kind", ["user", "group", "school"])
+@pytest.mark.parametrize("tombstoned,claimed", [(False, True), (True, False)])
+async def test_handle_replace_applies_each_side_by_its_own_version(
+    manager: SynchronizationManager,
+    mock_storage: MagicMock,
+    kind: str,
+    tombstoned: bool,
+    claimed: bool,
+) -> None:
+    delete, modify = {
+        "user": (_user_delete_event(_OLD_ID), _user_modify_event(_NEW_ID)),
+        "group": (_group_delete_event(_OLD_ID), _group_modify_event(_NEW_ID)),
+        "school": (_school_delete_event(_OLD_ID), _school_modify_event(_NEW_ID)),
+    }[kind]
+    mock_storage.versions.tombstone.return_value = tombstoned
+    mock_storage.versions.claim.return_value = claimed
+    objects = getattr(mock_storage, f"{kind}s")
+    objects.get.side_effect = EntityNotFound(kind, str(_NEW_ID))
+    await getattr(manager, f"handle_{kind}_replace")(delete, modify)
+    assert objects.delete.await_count == int(tombstoned)
+    assert bool(objects.get.await_count) == claimed
 
 
 async def test_handle_user_delete_ignores_not_found(manager, mock_storage, mock_mapper):
@@ -1764,3 +1817,89 @@ async def test_handle_school_delete_ignores_not_found(manager, mock_storage, moc
     event = _school_delete_event(uid)
     await manager.handle_school_delete(event)
     mock_storage.schools.delete.assert_called_once_with(uid)
+
+
+# ── Version guard ─────────────────────────────────────────────────────────────
+
+
+def _user_demote_event(uid):
+    return UserDemoteEvent(timestamp=_TS, sequence_number=1, new=_user_delete_event(uid).old)
+
+
+def _group_demote_event(uid):
+    return GroupDemoteEvent(timestamp=_TS, sequence_number=1, new=_group_delete_event(uid).old)
+
+
+def _storage_calls(storage: MagicMock) -> list[str]:
+    return [
+        f"{objects}.{operation}"
+        for objects in ("users", "groups", "schools")
+        for operation in ("create", "modify", "delete", "get", "search")
+        if getattr(getattr(storage, objects), operation).await_count
+    ]
+
+
+def test_events_reject_an_invalid_entry_csn():
+    with pytest.raises(ValidationError, match="Invalid entryCSN"):
+        DeletedObjectProperties(univentionObjectIdentifier=uuid.uuid4(), entryCSN="20240101000000Z")
+
+
+@pytest.mark.parametrize(
+    "method,make_event,create",
+    [
+        ("handle_user_create", _user_create_event, True),
+        ("handle_user_modify", _user_modify_event, False),
+        ("handle_user_demote", _user_demote_event, False),
+        ("handle_group_create", _group_create_event, True),
+        ("handle_group_modify", _group_modify_event, False),
+        ("handle_group_demote", _group_demote_event, False),
+        ("handle_school_create", _school_create_event, True),
+        ("handle_school_modify", _school_modify_event, False),
+        ("handle_host_group_create", _host_group_create_event, True),
+        ("handle_host_group_modify", _host_group_modify_event, False),
+    ],
+)
+async def test_handlers_skip_an_event_whose_version_is_not_claimed(
+    manager, mock_storage, method, make_event, create
+):
+    uid = uuid.uuid4()
+    mock_storage.versions.claim.return_value = False
+    await getattr(manager, method)(make_event(uid))
+    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=create)
+    assert _storage_calls(mock_storage) == []
+
+
+@pytest.mark.parametrize(
+    "method,make_event",
+    [
+        ("handle_user_delete", _user_delete_event),
+        ("handle_group_delete", _group_delete_event),
+        ("handle_school_delete", _school_delete_event),
+        ("handle_host_group_delete", _host_group_delete_event),
+    ],
+)
+async def test_delete_handlers_skip_a_delete_whose_tombstone_is_not_stored(
+    manager, mock_storage, method, make_event
+):
+    uid = uuid.uuid4()
+    mock_storage.versions.tombstone.return_value = False
+    await getattr(manager, method)(make_event(uid))
+    mock_storage.versions.tombstone.assert_awaited_once_with(uid, _CSN)
+    assert _storage_calls(mock_storage) == []
+
+
+@pytest.mark.parametrize(
+    "method,make_event,objects",
+    [
+        ("handle_user_demote", _user_demote_event, "users"),
+        ("handle_group_demote", _group_demote_event, "groups"),
+    ],
+)
+async def test_demote_removes_the_object_without_a_tombstone(
+    manager, mock_storage, method, make_event, objects
+):
+    uid = uuid.uuid4()
+    await getattr(manager, method)(make_event(uid))
+    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=False)
+    mock_storage.versions.tombstone.assert_not_awaited()
+    getattr(mock_storage, objects).delete.assert_awaited_once_with(uid)

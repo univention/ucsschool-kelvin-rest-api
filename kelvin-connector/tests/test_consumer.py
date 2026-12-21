@@ -25,6 +25,8 @@ from ucsschool_objects.core.adapters.sqlalchemy import (
 from ucsschool_objects.database_models import Base
 
 _TS = "2024-01-01T00:00:00"
+_CSN = "20240101000000.000000Z#000000#000#000000"
+_LATER_CSN = "20240101000001.000000Z#000000#000#000000"
 
 
 def _uid() -> str:
@@ -50,6 +52,7 @@ def _user_payload(uid: str | None = None) -> AttributeMapping:
         "position": "cn=users,dc=test",
         "properties": {
             "univentionObjectIdentifier": uid or _uid(),
+            "entryCSN": _CSN,
             "username": "testuser",
             "firstname": "Test",
             "lastname": "User",
@@ -74,6 +77,7 @@ def _group_payload(uid: str | None = None) -> AttributeMapping:
         "position": "cn=klassen,dc=test",
         "properties": {
             "univentionObjectIdentifier": uid or _uid(),
+            "entryCSN": _CSN,
             "name": "testgroup",
             "ucsschoolRole": ["school_class:school:testschool"],
             "allowedEmailUsers": [],
@@ -94,6 +98,7 @@ def _host_group_payload(uid: str | None = None) -> AttributeMapping:
         "name": "OUdemoschool-DC-Edukativnetz",
         "properties": {
             "univentionObjectIdentifier": uid or _uid(),
+            "entryCSN": _CSN,
             "name": "OUdemoschool-DC-Edukativnetz",
             "description": "DC host group for demoschool",
             "hosts": [],
@@ -109,6 +114,7 @@ def _school_payload(uid: str | None = None) -> AttributeMapping:
         "id": "testschool",
         "properties": {
             "univentionObjectIdentifier": uid or _uid(),
+            "entryCSN": _CSN,
             "name": "testschool",
             "displayName": "testschool Display",
         },
@@ -242,8 +248,19 @@ async def test_is_relevant_group_with_unmatched_role_returns_false(handler):
         (["student:school:DEMOSCHOOL"], None, True),
         (["exam_user:school:DEMOSCHOOL"], None, False),
         (None, None, False),
+        ([], ["student:school:DEMOSCHOOL"], True),
+        (["student:school:DEMOSCHOOL"], [], True),
+        ([], [], False),
     ],
-    ids=["promotion", "demotion", "exam-user-demotion", "never-a-school-user"],
+    ids=[
+        "promotion",
+        "demotion",
+        "exam-user-demotion",
+        "never-a-school-user",
+        "promotion-from-empty",
+        "demotion-to-empty",
+        "never-a-school-user-empty",
+    ],
 )
 async def test_is_relevant_with_role_on_one_side_only(
     handler: KelvinConnectorEventHandler,
@@ -370,7 +387,7 @@ async def test_handle_modify_with_changed_identifier_replaces(
     assert str(modify.new.properties.univentionObjectIdentifier) == new_id
 
 
-async def test_handle_modify_with_changed_identifier_of_host_group_only_modifies(
+async def test_handle_modify_with_changed_identifier_of_host_group_creates(
     handler: KelvinConnectorEventHandler, sync_manager: AsyncMock
 ) -> None:
     old = _host_group_payload(_uid())
@@ -378,7 +395,7 @@ async def test_handle_modify_with_changed_identifier_of_host_group_only_modifies
     assert await handler.handle_event(
         _queue_event(body={"old": old, "new": _host_group_payload(_uid())})
     )
-    assert [c[0] for c in sync_manager.mock_calls] == ["handle_host_group_modify"]
+    assert [c[0] for c in sync_manager.mock_calls] == ["handle_host_group_create"]
 
 
 @pytest.mark.parametrize(
@@ -396,17 +413,44 @@ async def test_handle_modify_without_identifier_change_does_not_delete(
 
 
 @pytest.mark.parametrize("payload,kind", [(_user_payload, "user"), (_group_payload, "group")])
-async def test_handle_modify_without_role_deletes(
+@pytest.mark.parametrize("empty", [False, True], ids=["missing-role", "empty-role"])
+async def test_handle_modify_without_role_demotes(
+    handler: KelvinConnectorEventHandler,
+    sync_manager: AsyncMock,
+    payload: Callable[[str], AttributeMapping],
+    kind: str,
+    empty: bool,
+) -> None:
+    uid = _uid()
+    new = payload(uid)
+    del new["properties"]["ucsschoolRole"]
+    if empty:
+        new["properties"]["ucsschoolRole"] = []
+    new["properties"]["entryCSN"] = _LATER_CSN
+    body = {"old": payload(uid), "new": new}
+    assert await handler.is_relevant(_queue_event(body=body))
+    assert await handler.handle_event(_queue_event(body=body))
+    (demote,) = sync_manager.mock_calls
+    assert demote[0] == f"handle_{kind}_demote"
+    (event,) = demote.args
+    assert str(event.new.properties.univentionObjectIdentifier) == uid
+    assert event.new.properties.entryCSN == _LATER_CSN
+
+
+@pytest.mark.parametrize("payload,kind", [(_user_payload, "user"), (_group_payload, "group")])
+async def test_handle_modify_without_role_and_changed_identifier_deletes(
     handler: KelvinConnectorEventHandler,
     sync_manager: AsyncMock,
     payload: Callable[[str], AttributeMapping],
     kind: str,
 ) -> None:
-    uid = _uid()
-    new = payload(uid)
+    old_id = _uid()
+    new = payload(_uid())
     del new["properties"]["ucsschoolRole"]
-    assert await handler.handle_event(_queue_event(body={"old": payload(uid), "new": new}))
-    assert [c[0] for c in sync_manager.mock_calls] == [f"handle_{kind}_delete"]
+    assert await handler.handle_event(_queue_event(body={"old": payload(old_id), "new": new}))
+    (delete,) = sync_manager.mock_calls
+    assert delete[0] == f"handle_{kind}_delete"
+    assert str(delete.args[0].old.properties.univentionObjectIdentifier) == old_id
 
 
 async def test_handle_modify_unknown_type_logs_error(handler, sync_manager):
@@ -574,10 +618,150 @@ async def test_user_event_relinks_member_of_group_after_school_change(sqlite_eng
         )
         assert (await connection.execute(linked_school)).scalars().all() == ["testschool"]
 
-    await handler.handle_event(_queue_event(body={"old": user, "new": user}))
+    modified = deepcopy(user)
+    modified["properties"]["entryCSN"] = _LATER_CSN
+    await handler.handle_event(_queue_event(body={"old": user, "new": modified}))
 
     async with sqlite_engine.connect() as connection:
         assert (await connection.execute(linked_school)).scalars().all() == ["otherschool"]
+
+
+# ── Version guard against real storage ───────────────────────────────────────
+
+Lastnames = Callable[[], Awaitable[dict[str, str]]]
+
+
+def _csn(second: int) -> str:
+    return f"202401010000{second:02d}.000000Z#000000#000#000000"
+
+
+def _user_at(uid: str, second: int, lastname: str = "User") -> AttributeMapping:
+    payload = _user_payload(uid)
+    payload["properties"] |= {"entryCSN": _csn(second), "lastname": lastname}
+    return payload
+
+
+def _demoted(uid: str, second: int) -> AttributeMapping:
+    payload = _user_at(uid, second)
+    payload["properties"]["ucsschoolRole"] = []
+    return payload
+
+
+def _user_event(old: AttributeMapping | None, new: AttributeMapping | None) -> QueryEventObject:
+    return _queue_event(body={"old": old, "new": new})
+
+
+@pytest.fixture
+async def users(sqlite_engine) -> tuple[KelvinConnectorEventHandler, Lastnames]:
+    handler = KelvinConnectorEventHandler(
+        SynchronizationManager(
+            storage_factory=build_kelvin_storage_session_factory(sqlite_engine),
+            mapper_factory=sqlalchemy_mapper_factory,
+        ),
+        MagicMock(),
+    )
+    assert await handler.handle_event(_school_event(None, _school_payload()))
+
+    async def lastnames() -> dict[str, str]:
+        async with sqlite_engine.connect() as connection:
+            rows = await connection.execute(text('SELECT public_id, lastname FROM "user"'))
+            return {str(uuid.UUID(str(public_id))): lastname for public_id, lastname in rows}
+
+    return handler, lastnames
+
+
+async def test_older_modify_after_newer_one_is_ignored(
+    users: tuple[KelvinConnectorEventHandler, Lastnames],
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    for queued in (
+        _user_event(None, _user_at(uid, 1)),
+        _user_event(_user_at(uid, 1), _user_at(uid, 3, "Three")),
+        _user_event(_user_at(uid, 1), _user_at(uid, 2, "Two")),
+    ):
+        assert await handler.handle_event(queued)
+    assert await lastnames() == {uid: "Three"}
+
+
+async def test_replayed_create_keeps_the_newer_state(
+    users: tuple[KelvinConnectorEventHandler, Lastnames],
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    for queued in (
+        _user_event(None, _user_at(uid, 1, "One")),
+        _user_event(_user_at(uid, 1), _user_at(uid, 2, "Two")),
+        _user_event(_user_at(uid, 1), _user_at(uid, 2, "Two")),
+        _user_event(None, _user_at(uid, 1, "One")),
+    ):
+        assert await handler.handle_event(queued)
+    assert await lastnames() == {uid: "Two"}
+
+
+@pytest.mark.parametrize("late_csn", [1, 2], ids=["earlier", "last-before-delete"])
+@pytest.mark.parametrize("late_is_create", [False, True], ids=["modify", "create"])
+async def test_late_event_after_delete_does_not_resurrect_the_user(
+    users: tuple[KelvinConnectorEventHandler, Lastnames], late_csn: int, late_is_create: bool
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    late_old = None if late_is_create else _user_at(uid, 1)
+    for queued in (
+        _user_event(None, _user_at(uid, 1)),
+        _user_event(_user_at(uid, 2), None),
+        _user_event(late_old, _user_at(uid, late_csn)),
+    ):
+        assert await handler.handle_event(queued)
+    assert await lastnames() == {}
+
+
+async def test_create_after_delete_restores_the_user(
+    users: tuple[KelvinConnectorEventHandler, Lastnames],
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    for queued in (
+        _user_event(None, _user_at(uid, 1)),
+        _user_event(_user_at(uid, 1), None),
+        _user_event(None, _user_at(uid, 3, "Restored")),
+    ):
+        assert await handler.handle_event(queued)
+    assert await lastnames() == {uid: "Restored"}
+
+
+async def test_demoted_user_comes_back_with_a_school_role(
+    users: tuple[KelvinConnectorEventHandler, Lastnames],
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    assert await handler.handle_event(_user_event(None, _user_at(uid, 1)))
+    assert await handler.handle_event(_user_event(_user_at(uid, 1), _demoted(uid, 2)))
+    assert await lastnames() == {}
+
+    assert await handler.handle_event(_user_event(_user_at(uid, 0), _user_at(uid, 1)))
+    assert await lastnames() == {}
+
+    assert await handler.handle_event(_user_event(_demoted(uid, 2), _user_at(uid, 3, "Promoted")))
+    assert await lastnames() == {uid: "Promoted"}
+
+
+async def test_user_stored_before_the_versions_is_updated_and_deleted(
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
+) -> None:
+    handler, lastnames = users
+    uid = _uid()
+    assert await handler.handle_event(_user_event(None, _user_at(uid, 5)))
+    async with sqlite_engine.begin() as connection:
+        await connection.execute(text("DELETE FROM object_version"))
+
+    assert await handler.handle_event(_user_event(_user_at(uid, 5), _user_at(uid, 6, "Six")))
+    assert await lastnames() == {uid: "Six"}
+
+    async with sqlite_engine.begin() as connection:
+        await connection.execute(text("DELETE FROM object_version"))
+    assert await handler.handle_event(_user_event(_user_at(uid, 6), None))
+    assert await lastnames() == {}
 
 
 # ── KelvinConsumerModule delivery policy ──────────────────────────────────────

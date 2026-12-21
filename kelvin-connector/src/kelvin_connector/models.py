@@ -5,12 +5,34 @@ from datetime import date
 from typing import Annotated, Iterable
 
 from loguru import logger
-from pydantic import UUID1, UUID4, BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import (
+    UUID1,
+    UUID4,
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+)
+from ucsschool_objects import InvalidEntryCSN, validate_entry_csn
 
 # ── Per-type properties models ────────────────────────────────────────────────
 
 # univention object identifier type
 UOID = UUID1 | UUID4
+
+
+def _validate_entry_csn(value: str) -> str:
+    try:
+        return validate_entry_csn(value)
+    except InvalidEntryCSN as exc:
+        raise ValueError(str(exc)) from exc
+
+
+# Checked here, not first by the version guard: an event that fails validation
+# is dropped at once instead of failing on each of its deliveries.
+EntryCSN = Annotated[str, AfterValidator(_validate_entry_csn)]
 
 
 class UcsschoolRole(BaseModel):
@@ -60,6 +82,7 @@ def _parse_guardian_role_item(v: str | GuardianRole) -> dict[str, str] | Guardia
 
 class UserProperties(BaseModel):
     univentionObjectIdentifier: UOID
+    entryCSN: EntryCSN
     ucsschoolRole: list[UcsschoolRole] = Field(..., min_length=1)
     username: str
     school: list[str]
@@ -87,6 +110,7 @@ class UserProperties(BaseModel):
 
 class GroupProperties(BaseModel):
     univentionObjectIdentifier: UOID
+    entryCSN: EntryCSN
     ucsschoolRole: list[UcsschoolRole] = Field(..., min_length=1)
     name: str
     allowedEmailUsers: list[str]
@@ -108,6 +132,7 @@ class GroupProperties(BaseModel):
 
 class SchoolProperties(BaseModel):
     univentionObjectIdentifier: UOID
+    entryCSN: EntryCSN
     name: str
     displayName: str
     ucsschoolClassShareFileServer: str | None = None
@@ -139,7 +164,7 @@ class SchoolPayload(EventPayload):
 
 
 class DeletedObjectProperties(BaseModel):
-    """Properties of a deleted object — only the identifier is required.
+    """Properties of a deleted object — only the identifier and its version are required.
 
     The rest of a deleted object's state may be malformed (it may even be the
     reason it was deleted) and must not prevent removing it from the cache:
@@ -148,6 +173,7 @@ class DeletedObjectProperties(BaseModel):
     """
 
     univentionObjectIdentifier: UOID
+    entryCSN: EntryCSN
     username: str = ""
     name: str = ""
     model_config = ConfigDict(extra="allow")
@@ -177,6 +203,16 @@ class UserDeleteEvent(EventBase):
     old: DeletePayload
 
 
+class UserDemoteEvent(EventBase):
+    """A user that lost its school role, which removes it from the Kelvin DB.
+
+    Unlike a deletion, it leaves no tombstone: the object still exists in
+    LDAP and comes back with its next event that carries a school role.
+    """
+
+    new: DeletePayload
+
+
 class GroupCreateEvent(EventBase):
     new: GroupPayload
 
@@ -187,6 +223,12 @@ class GroupModifyEvent(EventBase):
 
 class GroupDeleteEvent(EventBase):
     old: DeletePayload
+
+
+class GroupDemoteEvent(EventBase):
+    """A group that lost its school role; see UserDemoteEvent."""
+
+    new: DeletePayload
 
 
 class SchoolCreateEvent(EventBase):
@@ -203,6 +245,7 @@ class SchoolDeleteEvent(EventBase):
 
 class HostGroupProperties(BaseModel):
     univentionObjectIdentifier: UOID
+    entryCSN: EntryCSN
     description: str | None = None
     name: str
     hosts: list[str]
