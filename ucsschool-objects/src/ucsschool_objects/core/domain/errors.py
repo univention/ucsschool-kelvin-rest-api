@@ -204,6 +204,16 @@ class UnsupportedQueryExpression(InvalidFilter):
         super().__init__(f"Unsupported query expression: {expression!r}")
 
 
+class InvalidEntryCSN(CorelibError):
+    """Raised when a value is not an LDAP ``entryCSN``."""
+
+    value: str
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+        super().__init__(f"Invalid entryCSN: {value!r}")
+
+
 class UnsupportedOperation(CorelibError):
     """Raised when a caller requests unsupported read/search behavior."""
 

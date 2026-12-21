@@ -30,8 +30,10 @@ from ucsschool_objects.core.adapters.sqlalchemy.managers.school_manager import (
 from ucsschool_objects.core.adapters.sqlalchemy.managers.user_manager import (
     SQLAlchemyUserManager,
 )
+from ucsschool_objects.core.adapters.sqlalchemy.object_versions import SQLAlchemyObjectVersions
 from ucsschool_objects.core.domain.models import Group, Role, School, User
 from ucsschool_objects.core.domain.ports.manager import Manager
+from ucsschool_objects.core.domain.ports.object_versions import ObjectVersions
 from ucsschool_objects.core.domain.ports.unit_of_work import (
     KelvinStorageSession,
     KelvinStorageSessionFactory,
@@ -150,6 +152,7 @@ class KelvinSqlAlchemySession(KelvinStorageSession):
         self._roles: SQLAlchemyRoleManager | None = None
         self._groups: SQLAlchemyGroupManager | None = None
         self._users: SQLAlchemyUserManager | None = None
+        self._versions: SQLAlchemyObjectVersions | None = None
 
     async def __aenter__(self) -> Self:
         self._session = self._session_factory()
@@ -180,6 +183,7 @@ class KelvinSqlAlchemySession(KelvinStorageSession):
             self._roles = None
             self._groups = None
             self._users = None
+            self._versions = None
 
     @property
     def schools(self) -> Manager[School]:
@@ -204,6 +208,12 @@ class KelvinSqlAlchemySession(KelvinStorageSession):
         if self._users is None:
             self._users = SQLAlchemyUserManager(self._require_session())
         return self._users
+
+    @property
+    def versions(self) -> ObjectVersions:
+        if self._versions is None:
+            self._versions = SQLAlchemyObjectVersions(self._require_session())
+        return self._versions
 
     @property
     def session(self) -> AsyncSession:
