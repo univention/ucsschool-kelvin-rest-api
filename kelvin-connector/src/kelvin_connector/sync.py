@@ -52,6 +52,7 @@ from kelvin_connector.models import (
     SchoolDeleteEvent,
     SchoolModifyEvent,
     SchoolPayload,
+    SchoolProperties,
     UcsschoolRole,
     UserCreateEvent,
     UserDeleteEvent,
@@ -64,6 +65,8 @@ from kelvin_connector.models import (
 from kelvin_connector.ports import DNIDMapperFactory, SynchronizationManagerProtocol
 
 DEFAULT_NUBUS_SOURCE_UID = "nubus"
+
+_NAME_ONLY = LoadSpec.from_attributes("name")
 
 # Replace reference collections atomically instead of diffing them
 # element-wise: element-wise diffs can produce operations inside the
@@ -131,6 +134,38 @@ _UNSYNCABLE_GROUP_CN_PREFIXES = (
     "sorgeberechtigte-",
     "mitarbeiter-",
 )
+
+
+def _user_keys(props: UserProperties) -> tuple[Filter | And, ...]:
+    keys: tuple[Filter | And, ...] = (
+        Filter(field="name", op=Operator.EQ, value=props.username),
+        And(
+            clauses=(
+                Filter(
+                    field="record_uid", op=Operator.EQ, value=props.ucsschoolRecordUID or props.username
+                ),
+                Filter(
+                    field="source_uid",
+                    op=Operator.EQ,
+                    value=props.ucsschoolSourceUID or DEFAULT_NUBUS_SOURCE_UID,
+                ),
+            )
+        ),
+    )
+    if props.mailPrimaryAddress:
+        keys += (Filter(field="email", op=Operator.EQ, value=props.mailPrimaryAddress),)
+    return keys
+
+
+def _group_keys(props: GroupProperties) -> tuple[Filter | And, ...]:
+    keys: tuple[Filter | And, ...] = (Filter(field="name", op=Operator.EQ, value=props.name),)
+    if props.mailAddress:
+        keys += (Filter(field="email", op=Operator.EQ, value=props.mailAddress),)
+    return keys
+
+
+def _school_keys(props: SchoolProperties) -> tuple[Filter, ...]:
+    return (Filter(field="name", op=Operator.EQ, value=props.name),)
 
 
 def _is_unsyncable_group_dn(dn: str) -> bool:
@@ -257,6 +292,34 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
             return
         logger.info("{} {!r} deleted (public_id={})", kind.capitalize(), name, public_id)
+
+    async def _remove_key_holders(
+        self,
+        objects: Manager[Any],
+        kind: str,
+        name: str,
+        public_id: UUID,
+        keys: tuple[Filter | And, ...],
+    ) -> None:
+        # LDAP keeps these keys unique, so another object stored under one of
+        # them is gone from LDAP, like one Kelvin created that was deleted
+        # before the listener saw it, or renamed by an event still to come.
+        # Its version stays, so that such an event stores it again.
+        holders = await objects.search(SearchQuery(Or(clauses=keys)), load=_NAME_ONLY)
+        for holder in holders:
+            if holder.public_id == public_id:
+                continue
+            logger.warning(
+                "Removing {} {!r} (public_id={}): {} {!r} (public_id={}) has its name, "
+                + "email address or record UID in LDAP now",
+                kind,
+                holder.name,
+                holder.public_id,
+                kind,
+                name,
+                public_id,
+            )
+            await self._remove(objects, kind, holder.name, cast(UUID, holder.public_id))
 
     # ── Shared fetch helpers ────────────────────────────────────────────────
 
@@ -649,6 +712,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             current_user = await storage.users.get(public_id, load=LoadSpec.from_model(User))
         except EntityNotFound:
             current_user = None
+        await self._remove_key_holders(
+            storage.users, "user", user_props.username, public_id, _user_keys(user_props)
+        )
 
         groups, waiting = await self._membership_groups(payload.dn, current_user, storage)
         school_memberships = await self._build_school_memberships(
@@ -733,6 +799,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 mapper,
             )
             return
+        await self._remove_key_holders(
+            storage.users, "user", user_props.username, public_id, _user_keys(user_props)
+        )
         # A move/rename changes the dn but keeps the public_id — refresh the
         # mapping unconditionally so later events resolve the new dn.
         await mapper.set_mapping(ObjectType.USER, payload.dn, public_id)
@@ -958,6 +1027,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         )
 
         public_id = group_props.univentionObjectIdentifier
+        await self._remove_key_holders(
+            storage.groups, "group", group_name, public_id, _group_keys(group_props)
+        )
         try:
             current_group = await storage.groups.get(public_id, load=LoadSpec.from_model(Group))
         except EntityNotFound:
@@ -1051,6 +1123,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 mapper,
             )
             return
+        await self._remove_key_holders(
+            storage.groups, "group", group_props.name, public_id, _group_keys(group_props)
+        )
         # A move/rename changes the dn but keeps the public_id — refresh the
         # mapping unconditionally so later events resolve the new dn.
         await mapper.set_mapping(ObjectType.GROUP, payload.dn, public_id)
@@ -1207,6 +1282,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             home_share_file_server=_server_hostname(school_props.ucsschoolHomeShareFileServer),
             udm_properties=_udm_properties(school_props),
         )
+        await self._remove_key_holders(
+            storage.schools, "school", school_props.name, public_id, _school_keys(school_props)
+        )
         try:
             current_school = await storage.schools.get(public_id)
         except EntityNotFound:
@@ -1266,6 +1344,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 mapper,
             )
             return
+        await self._remove_key_holders(
+            storage.schools, "school", school_props.name, public_id, _school_keys(school_props)
+        )
         # A move/rename changes the dn but keeps the public_id — refresh the
         # mapping unconditionally so later events resolve the new dn.
         await mapper.set_mapping(ObjectType.SCHOOL, payload.dn, public_id)
