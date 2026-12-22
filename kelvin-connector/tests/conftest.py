@@ -92,6 +92,10 @@ def mock_storage():
     s.versions.claim = AsyncMock(return_value=True)
     s.versions.tombstone = AsyncMock(return_value=True)
     s.versions.mark_deleted = AsyncMock(return_value=None)
+    s.pending_group_members.replace = AsyncMock()
+    s.pending_group_members.groups_waiting_for = AsyncMock(return_value=set())
+    s.pending_group_members.remove = AsyncMock()
+    s.pending_group_members.add = AsyncMock()
     return s
 
 

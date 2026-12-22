@@ -325,53 +325,49 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         school: School,
         mapper: DNIDMapper,
         storage: KelvinStorageSession,
-    ) -> set[User]:
-        """Fetch member users that hold a membership for the given school.
+    ) -> tuple[set[User], list[str]]:
+        """Fetch the members that hold a membership for the group's school, and the DNs of the others.
 
         A (user, school) membership row is created only by the user's own
-        events, and a group event can reference a member before that row
-        exists — through event ordering, or because the user's event was
-        lost. Linking such a member would fail the whole group sync with
-        ReferenceNotFound, so drop the member with a log message instead: the link is
-        established by the member's own event, which carries the group DN.
+        events, and a group event can list a member before that row exists,
+        e.g. when the listener sends a class with its final members ahead of
+        their users. Such a member waits in the pending group members until
+        its user gets the membership.
         """
-        known_ids = await self._dns_to_known_ids(mapper, ObjectType.USER, dns, "Member")
-        if not known_ids:
-            return set()
-        members = set(
-            await storage.users.search(
-                SearchQuery(
-                    And(
-                        clauses=(
-                            Filter(field="public_id", op=Operator.IN, value=known_ids),
-                            Filter(
-                                field="schools.public_id",
-                                op=Operator.EQ,
-                                value=str(school.public_id),
-                            ),
+        dn_to_id = await mapper.dns_to_public_ids(ObjectType.USER, dns)
+        members: set[User] = set()
+        if dn_to_id:
+            known_ids = [str(public_id) for public_id in dn_to_id.values()]
+            members = set(
+                await storage.users.search(
+                    SearchQuery(
+                        And(
+                            clauses=(
+                                Filter(field="public_id", op=Operator.IN, value=known_ids),
+                                Filter(
+                                    field="schools.public_id",
+                                    op=Operator.EQ,
+                                    value=str(school.public_id),
+                                ),
+                            )
                         )
-                    )
-                ),
-                limit=len(known_ids),
+                    ),
+                    limit=len(known_ids),
+                )
             )
-        )
-        found_ids = {str(member.public_id) for member in members}
-        missing_ids = sorted(set(known_ids) - found_ids)
-        if missing_ids:
+        found_ids = {member.public_id for member in members}
+        waiting = [dn for dn in dns if dn_to_id.get(dn) not in found_ids]
+        if waiting:
             logger.info(
-                "{} of {} member(s) have no membership for school {!r} yet, skipping",
-                len(missing_ids),
-                len(known_ids),
+                "{} of {} member(s) have no membership for school {!r} yet, "
+                + "linking them when their users get it",
+                len(waiting),
+                len(dns),
                 school.name,
             )
-        for missing_id in missing_ids:
-            logger.trace(
-                "Member {} has no membership for school {!r} (yet), skipping; "
-                + "the link is established when the member's own event arrives",
-                missing_id,
-                school.name,
-            )
-        return members
+            for dn in waiting:
+                logger.trace("Member {!r} waits for its membership in school {!r}", dn, school.name)
+        return members, waiting
 
     async def _fetch_roles_by_names(
         self, role_names: set[str], storage: KelvinStorageSession
@@ -497,7 +493,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         """Remove a user that lost its school role, unless a newer version is stored.
 
         Unlike a delete it leaves no tombstone, so the user comes back with
-        its next state that carries a school role.
+        its next state that carries a school role, linked to the groups it had.
         """
         props = payload.properties
         public_id = props.univentionObjectIdentifier
@@ -506,8 +502,25 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 storage, "user", props.username, public_id, props.entryCSN, create=False
             ):
                 return False
+            await self._keep_links_waiting(payload.dn, public_id, storage)
             await self._remove(storage.users, "user", props.username, public_id)
             return True
+
+    async def _keep_links_waiting(self, dn: str, public_id: UUID, storage: KelvinStorageSession) -> None:
+        # Its groups still list the user in LDAP and send no event when it gets
+        # its school role back, so its next state links them from here.
+        try:
+            user = await storage.users.get(
+                public_id, load=LoadSpec.from_attributes("school_memberships")
+            )
+        except EntityNotFound:
+            return
+        group_ids = {
+            cast(UUID, group.public_id)
+            for membership in user.school_memberships.values()
+            for group in membership.groups
+        }
+        await storage.pending_group_members.add(dn, group_ids)
 
     async def remove_vanished_user(
         self, public_id: UUID, name: str, entry_csn: str | None = None
@@ -613,7 +626,15 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             [s.name for s in schools],
         )
 
-        groups = await self._fetch_groups_by_dns(user_props.groups, "Group", mapper, storage)
+        public_id = user_props.univentionObjectIdentifier
+        try:
+            # Load all fields: the object is the change-detection baseline, and
+            # unloaded fields would diff as changed against the event values.
+            current_user = await storage.users.get(public_id, load=LoadSpec.from_model(User))
+        except EntityNotFound:
+            current_user = None
+
+        groups, waiting = await self._membership_groups(payload.dn, current_user, storage)
         school_memberships = await self._build_school_memberships(
             schools, groups, user_props.ucsschoolRole, storage, _school_ou_from_dn(payload.dn)
         )
@@ -624,12 +645,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             user_props.ucsschoolLegalGuardian, "Legal guardian", mapper, storage
         )
 
-        public_id = user_props.univentionObjectIdentifier
-        try:
-            # Load all fields: the object is the change-detection baseline, and
-            # unloaded fields would diff as changed against the event values.
-            current_user = await storage.users.get(public_id, load=LoadSpec.from_model(User))
-        except EntityNotFound:
+        if current_user is None:
             await storage.users.create(
                 User(
                     public_id=public_id,
@@ -650,6 +666,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
             await mapper.set_mapping(ObjectType.USER, payload.dn, public_id)
             logger.info("User {!r} created (public_id={})", user_props.username, public_id)
+            await self._link_waiting_groups(payload.dn, waiting, school_memberships, storage)
         else:
             logger.info(
                 "User {!r} already exists on create event, updating (public_id={})",
@@ -676,6 +693,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     user_props.username,
                     public_id,
                 )
+            await self._link_waiting_groups(payload.dn, waiting, school_memberships, storage)
 
     async def _handle_user_modify(
         self, payload: UserPayload, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -718,7 +736,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
         else:
             schools = []
-        groups = await self._fetch_groups_by_dns(user_props.groups, "Group", mapper, storage)
+        groups, waiting = await self._membership_groups(payload.dn, current_user, storage)
         school_memberships = await self._build_school_memberships(
             schools, groups, user_props.ucsschoolRole, storage, _school_ou_from_dn(payload.dn)
         )
@@ -747,6 +765,54 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 user_props.username,
                 public_id,
             )
+        await self._link_waiting_groups(payload.dn, waiting, school_memberships, storage)
+
+    async def _membership_groups(
+        self, dn: str, current_user: User | None, storage: KelvinStorageSession
+    ) -> tuple[set[Group], set[Group]]:
+        """Return the groups to link the user to, and those of them that waited for the user.
+
+        Group events alone decide a group's members: the user's own
+        ``groups`` can be older than a group's stored state, e.g. after Kelvin
+        wrote the group directly. So a user event keeps the stored links,
+        adds the groups waiting for the user, and _build_school_memberships
+        files each under its group's school.
+        """
+        group_ids: set[UUID] = set()
+        if current_user is not None:
+            for membership in current_user.school_memberships.values():
+                group_ids.update(cast(UUID, group.public_id) for group in membership.groups)
+        waiting_ids = await storage.pending_group_members.groups_waiting_for(dn)
+        if not group_ids and not waiting_ids:
+            return set(), set()
+        groups = set(
+            await storage.groups.search(
+                SearchQuery(
+                    Filter(
+                        field="public_id",
+                        op=Operator.IN,
+                        value=[str(public_id) for public_id in group_ids | waiting_ids],
+                    )
+                )
+            )
+        )
+        return groups, {group for group in groups if group.public_id in waiting_ids}
+
+    async def _link_waiting_groups(
+        self,
+        dn: str,
+        waiting: set[Group],
+        school_memberships: dict[UUID, SchoolMembership],
+        storage: KelvinStorageSession,
+    ) -> None:
+        linked = set()
+        for group in waiting:
+            assert not isinstance(group.school, UnloadedType)
+            if group.school.public_id in school_memberships:
+                linked.add(cast(UUID, group.public_id))
+        if linked:
+            await storage.pending_group_members.remove(dn, linked)
+            logger.info("Linked {!r} to {} group(s) that waited for it", dn, len(linked))
 
     def _apply_user_changes(
         self,
@@ -881,7 +947,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         allowed_email_senders_groups = await self._fetch_groups_by_dns(
             group_props.allowedEmailGroups, "Email sender group", mapper, storage
         )
-        members = await self._fetch_members_by_dns(group_props.users, school, mapper, storage)
+        members, waiting = await self._fetch_members_by_dns(group_props.users, school, mapper, storage)
         group_roles = await self._fetch_roles_by_entries(group_props.ucsschoolRole, storage)
         member_roles = await self._fetch_roles_by_guardian_entries(
             group_props.guardianMemberRoles, storage
@@ -957,6 +1023,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     group_props.name,
                     public_id,
                 )
+        await storage.pending_group_members.replace(public_id, waiting)
 
     async def _handle_group_modify(
         self, payload: GroupPayload, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -1006,7 +1073,9 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         # stored school (see _apply_group_changes) — filter members against
         # the school the group will actually have.
         target_school = school if not isinstance(school, UnloadedType) else current_group.school
-        members = await self._fetch_members_by_dns(group_props.users, target_school, mapper, storage)
+        members, waiting = await self._fetch_members_by_dns(
+            group_props.users, target_school, mapper, storage
+        )
         group_roles = await self._fetch_roles_by_entries(group_props.ucsschoolRole, storage)
         member_roles = await self._fetch_roles_by_guardian_entries(
             group_props.guardianMemberRoles, storage
@@ -1043,6 +1112,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             logger.debug(
                 "No changes for group {!r} (public_id={}), skipping modify", group_props.name, public_id
             )
+        await storage.pending_group_members.replace(public_id, waiting)
 
     def _apply_group_changes(
         self,

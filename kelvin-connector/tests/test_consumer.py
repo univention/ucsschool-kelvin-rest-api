@@ -24,7 +24,7 @@ from pydantic import ValidationError
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from ucsschool_objects import Group, LoadSpec, ReferenceNotFound, Role, User
+from ucsschool_objects import Group, LoadSpec, ObjectType, ReferenceNotFound, Role, User
 from ucsschool_objects.core.adapters.sqlalchemy import (
     build_kelvin_storage_session_factory,
     sqlalchemy_mapper_factory,
@@ -602,15 +602,15 @@ async def test_user_event_relinks_member_of_group_after_school_change(sqlite_eng
     new_school["properties"] |= {"name": "otherschool", "displayName": "otherschool Display"}
     for school in (old_school, new_school):
         await handler.handle_event(_school_event(None, school))
-    group = _group_payload()
-    group_event = _queue_event(body={"old": None, "new": group}, topic="groups/group")
-    await handler.handle_event(group_event)
     user = _user_payload()
     user["properties"] |= {
         "school": ["testschool", "otherschool"],
         "ucsschoolRole": ["student:school:testschool", "student:school:otherschool"],
-        "groups": [group["dn"]],
     }
+    group = _group_payload()
+    group["properties"]["users"] = [user["dn"]]
+    group_event = _queue_event(body={"old": None, "new": group}, topic="groups/group")
+    await handler.handle_event(group_event)
     await handler.handle_event(_queue_event(body={"old": None, "new": user}))
 
     linked_school = text(
@@ -1061,6 +1061,8 @@ async def _send_with_reference(
         old = deepcopy(payload)
         old["properties"][reference] = []
         await handler.handle_event(_queue_event(body={"old": None, "new": old}, topic=topic))
+        payload = deepcopy(payload)
+        payload["properties"]["entryCSN"] = _LATER_CSN
     await handler.handle_event(_queue_event(body={"old": old, "new": payload}, topic=topic))
 
 
@@ -1112,7 +1114,7 @@ async def test_consumer_redelivers_user_whose_guardian_vanished_mid_sync(
 
 
 @pytest.mark.parametrize("operation", ["create", "modify"])
-async def test_group_event_skips_unknown_member_until_the_member_is_created(
+async def test_group_event_links_an_unknown_member_once_the_member_is_created(
     storage: tuple[KelvinConnectorEventHandler, SchoolIds], operation: str
 ) -> None:
     handler, _ = storage
@@ -1120,7 +1122,7 @@ async def test_group_event_skips_unknown_member_until_the_member_is_created(
     async with handler.synchronization_manager.storage_factory.transaction_scope() as session:
         await session.roles.create(Role(name="school_class", display_name={}))
     group = _group_payload()
-    student = _named_user("student", "student", groups=[group["dn"]])
+    student = _named_user("student", "student", groups=[])
     group["properties"]["users"] = [student["dn"]]
     group_id = group["properties"]["univentionObjectIdentifier"]
 
@@ -1160,3 +1162,135 @@ async def test_user_event_skips_unknown_legal_relative_until_the_relative_is_cre
     assert await _related_ids(handler, User, first_id, relation) == {
         second["properties"]["univentionObjectIdentifier"]
     }
+
+
+# ── Group-owned memberships against real storage ─────────────────────────────
+
+
+async def _linked_dns(handler: KelvinConnectorEventHandler, group_id: str) -> set[str]:
+    members = await _related_ids(handler, Group, group_id, "members")
+    async with handler.synchronization_manager.storage_factory.transaction_scope() as session:
+        mapper = sqlalchemy_mapper_factory(session)
+        dns = await mapper.public_ids_to_dns(ObjectType.USER, [uuid.UUID(m) for m in members])
+    return set(dns.values())
+
+
+async def _waiting_dns(sqlite_engine) -> set[str]:
+    async with sqlite_engine.connect() as connection:
+        rows = await connection.execute(text("SELECT member_dn FROM pending_group_member"))
+        return set(rows.scalars())
+
+
+def _group_at(second: int, users: list[str]) -> AttributeMapping:
+    group = _group_payload(_GROUP_ID)
+    group["properties"] |= {"entryCSN": _csn(second), "users": users}
+    return group
+
+
+def _student_at(second: int, **properties: object) -> AttributeMapping:
+    student = _named_user("student", "student", univentionObjectIdentifier=_STUDENT_ID, **properties)
+    student["properties"]["entryCSN"] = _csn(second)
+    return student
+
+
+_GROUP_ID = _uid()
+_STUDENT_ID = _uid()
+_STUDENT_DN = "uid=student,cn=users,dc=test"
+
+
+def _group_event(old: AttributeMapping | None, new: AttributeMapping) -> QueryEventObject:
+    return _queue_event(body={"old": old, "new": new}, topic="groups/group")
+
+
+@pytest.fixture
+async def classes(
+    users: tuple[KelvinConnectorEventHandler, Lastnames],
+) -> KelvinConnectorEventHandler:
+    handler, _ = users
+    async with handler.synchronization_manager.storage_factory.transaction_scope() as session:
+        await session.roles.create(Role(name="school_class", display_name={}))
+    return handler
+
+
+async def test_user_events_do_not_change_the_links_of_a_group(
+    classes: KelvinConnectorEventHandler,
+) -> None:
+    handler = classes
+    await handler.handle_event(_user_event(None, _student_at(1, groups=[])))
+    await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
+    assert await _linked_dns(handler, _GROUP_ID) == {_STUDENT_DN}
+
+    await handler.handle_event(_user_event(_student_at(1), _student_at(3, groups=[])))
+    assert await _linked_dns(handler, _GROUP_ID) == {_STUDENT_DN}
+
+    await handler.handle_event(_group_event(_group_at(2, []), _group_at(4, [])))
+    group_dn = _group_payload()["dn"]
+    await handler.handle_event(_user_event(_student_at(3), _student_at(5, groups=[group_dn])))
+    assert await _linked_dns(handler, _GROUP_ID) == set()
+
+
+async def test_a_member_waits_until_its_user_has_the_groups_school(
+    classes: KelvinConnectorEventHandler, sqlite_engine
+) -> None:
+    handler = classes
+    other_school = _school_payload()
+    other_school["dn"] = "ou=otherschool,dc=test"
+    other_school["properties"] |= {"name": "otherschool", "displayName": "otherschool Display"}
+    await handler.handle_event(_school_event(None, other_school))
+    in_other_school = {"school": ["otherschool"], "ucsschoolRole": ["student:school:otherschool"]}
+    await handler.handle_event(_user_event(None, _student_at(1, **in_other_school)))
+    await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
+    assert await _linked_dns(handler, _GROUP_ID) == set()
+    assert await _waiting_dns(sqlite_engine) == {_STUDENT_DN}
+
+    await handler.handle_event(_user_event(_student_at(1), _student_at(3, **in_other_school)))
+    assert await _waiting_dns(sqlite_engine) == {_STUDENT_DN}
+
+    in_both_schools = {
+        "school": ["testschool", "otherschool"],
+        "ucsschoolRole": ["student:school:testschool", "student:school:otherschool"],
+    }
+    await handler.handle_event(_user_event(_student_at(3), _student_at(4, **in_both_schools)))
+    assert await _linked_dns(handler, _GROUP_ID) == {_STUDENT_DN}
+    assert await _waiting_dns(sqlite_engine) == set()
+
+
+async def test_a_group_state_replaces_its_waiting_members(
+    classes: KelvinConnectorEventHandler, sqlite_engine
+) -> None:
+    handler = classes
+    await handler.handle_event(_group_event(None, _group_at(1, [_STUDENT_DN])))
+    assert await _waiting_dns(sqlite_engine) == {_STUDENT_DN}
+
+    await handler.handle_event(_group_event(_group_at(1, []), _group_at(2, [])))
+    assert await _waiting_dns(sqlite_engine) == set()
+
+    await handler.handle_event(_user_event(None, _student_at(3)))
+    assert await _linked_dns(handler, _GROUP_ID) == set()
+
+
+async def test_a_re_promoted_user_gets_its_groups_back(
+    classes: KelvinConnectorEventHandler, sqlite_engine
+) -> None:
+    handler = classes
+    await handler.handle_event(_user_event(None, _student_at(1)))
+    await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
+    demoted = _student_at(3, ucsschoolRole=[])
+
+    await handler.handle_event(_user_event(_student_at(1), demoted))
+    assert await _waiting_dns(sqlite_engine) == {_STUDENT_DN}
+
+    await handler.handle_event(_user_event(demoted, _student_at(4)))
+    assert await _linked_dns(handler, _GROUP_ID) == {_STUDENT_DN}
+    assert await _waiting_dns(sqlite_engine) == set()
+
+
+async def test_deleting_a_group_drops_its_waiting_members(
+    classes: KelvinConnectorEventHandler, sqlite_engine
+) -> None:
+    handler = classes
+    await handler.handle_event(_group_event(None, _group_at(1, [_STUDENT_DN])))
+    await handler.handle_event(
+        _queue_event(body={"old": _group_at(2, []), "new": None}, topic="groups/group")
+    )
+    assert await _waiting_dns(sqlite_engine) == set()
