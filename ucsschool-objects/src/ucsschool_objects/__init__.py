@@ -51,6 +51,7 @@ from ucsschool_objects.core.domain.patch import track_changes
 from ucsschool_objects.core.domain.ports.dn_mapper import DNIDMapper, ObjectType
 from ucsschool_objects.core.domain.ports.manager import Manager
 from ucsschool_objects.core.domain.ports.object_versions import ObjectVersion, ObjectVersions
+from ucsschool_objects.core.domain.ports.pending_group_members import PendingGroupMembers
 from ucsschool_objects.core.domain.ports.unit_of_work import (
     KelvinStorageSession,
     KelvinStorageSessionFactory,
@@ -125,6 +126,7 @@ __all__ = [
     "ObjectVersions",
     # Object versions
     "ObjectVersion",
+    "PendingGroupMembers",
     "validate_entry_csn",
     # DN Mapping
     "DNIDMapper",

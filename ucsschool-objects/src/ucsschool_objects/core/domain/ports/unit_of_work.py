@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     from .manager import Manager
     from .object_versions import ObjectVersions
+    from .pending_group_members import PendingGroupMembers
 
 
 class KelvinStorageSession(Protocol):
@@ -46,6 +47,12 @@ class KelvinStorageSession(Protocol):
     @property
     def versions(self) -> ObjectVersions:  # pragma: no cover
         """Version guard of the objects, bound to this transaction scope."""
+
+        ...
+
+    @property
+    def pending_group_members(self) -> PendingGroupMembers:  # pragma: no cover
+        """Group members waiting for their school membership, bound to this transaction scope."""
 
         ...
 

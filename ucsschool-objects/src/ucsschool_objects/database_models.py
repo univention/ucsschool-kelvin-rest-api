@@ -461,6 +461,24 @@ class ObjectVersion(Base):
     )
 
 
+class PendingGroupMember(Base):
+    """A group member that has no membership in the group's school yet.
+
+    A member is linked through its (user, school) membership row, which only
+    the user's own events create. A group event can list a member before
+    that, e.g. when the listener sends a class with its final members ahead
+    of their users. The member is linked when its user gets the membership.
+    Keyed by DN, because such a member may not be in the DN mapping yet.
+    """
+
+    __tablename__: str = "pending_group_member"
+
+    group_public_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("group.public_id", ondelete="CASCADE"), primary_key=True
+    )
+    member_dn: Mapped[str] = mapped_column(String(4096), primary_key=True, index=True)
+
+
 #############################
 ##### DN mapping tables #####
 #############################
