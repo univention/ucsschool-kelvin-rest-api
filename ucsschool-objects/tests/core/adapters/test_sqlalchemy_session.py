@@ -275,3 +275,12 @@ async def test_transaction_scope_commits_object_versions(
 
     assert stored is not None
     assert stored.entry_csn == csn
+
+
+@pytest.mark.asyncio
+async def test_storage_session_provides_pending_group_members(
+    wired_storage_factory: KelvinSqlAlchemySessionFactory,
+) -> None:
+    async with wired_storage_factory.session_scope() as storage:
+        assert storage.pending_group_members is storage.pending_group_members
+        assert await storage.pending_group_members.groups_waiting_for("uid=nobody,dc=test") == set()
