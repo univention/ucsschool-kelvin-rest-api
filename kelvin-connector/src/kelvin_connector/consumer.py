@@ -345,20 +345,17 @@ class KelvinConnectorEventHandler(UDMEventHandler):
                     # The servers are keyed by group name, so a re-created group needs no delete,
                     # but its new identifier must be claimed by a create, which may revive
                     # a group restored from the recycle bin.
+                    host_group = HostGroupPayload.model_validate(new)
                     if deleted:
                         await self.synchronization_manager.handle_host_group_create(
                             HostGroupCreateEvent(
-                                timestamp=metadata["ts"],
-                                sequence_number=seq_num,
-                                new=HostGroupPayload.model_validate(new),
+                                timestamp=metadata["ts"], sequence_number=seq_num, new=host_group
                             )
                         )
                     else:
                         await self.synchronization_manager.handle_host_group_modify(
                             HostGroupModifyEvent(
-                                timestamp=metadata["ts"],
-                                sequence_number=seq_num,
-                                new=HostGroupPayload.model_validate(new),
+                                timestamp=metadata["ts"], sequence_number=seq_num, new=host_group
                             )
                         )
                     self.logger.info(

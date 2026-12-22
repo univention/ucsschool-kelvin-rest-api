@@ -80,9 +80,12 @@ def _parse_guardian_role_item(v: str | GuardianRole) -> dict[str, str] | Guardia
     return v
 
 
-class UserProperties(BaseModel):
+class VersionedProperties(BaseModel):
     univentionObjectIdentifier: UOID
     entryCSN: EntryCSN
+
+
+class UserProperties(VersionedProperties):
     ucsschoolRole: list[UcsschoolRole] = Field(..., min_length=1)
     username: str
     school: list[str]
@@ -108,9 +111,7 @@ class UserProperties(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class GroupProperties(BaseModel):
-    univentionObjectIdentifier: UOID
-    entryCSN: EntryCSN
+class GroupProperties(VersionedProperties):
     ucsschoolRole: list[UcsschoolRole] = Field(..., min_length=1)
     name: str
     allowedEmailUsers: list[str]
@@ -130,9 +131,7 @@ class GroupProperties(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-class SchoolProperties(BaseModel):
-    univentionObjectIdentifier: UOID
-    entryCSN: EntryCSN
+class SchoolProperties(VersionedProperties):
     name: str
     displayName: str
     ucsschoolClassShareFileServer: str | None = None
@@ -163,7 +162,7 @@ class SchoolPayload(EventPayload):
     properties: SchoolProperties
 
 
-class DeletedObjectProperties(BaseModel):
+class DeletedObjectProperties(VersionedProperties):
     """Properties of a deleted object — only the identifier and its version are required.
 
     The rest of a deleted object's state may be malformed (it may even be the
@@ -172,8 +171,6 @@ class DeletedObjectProperties(BaseModel):
     repair.
     """
 
-    univentionObjectIdentifier: UOID
-    entryCSN: EntryCSN
     username: str = ""
     name: str = ""
     model_config = ConfigDict(extra="allow")
@@ -243,9 +240,7 @@ class SchoolDeleteEvent(EventBase):
     old: DeletePayload
 
 
-class HostGroupProperties(BaseModel):
-    univentionObjectIdentifier: UOID
-    entryCSN: EntryCSN
+class HostGroupProperties(VersionedProperties):
     description: str | None = None
     name: str
     hosts: list[str]
