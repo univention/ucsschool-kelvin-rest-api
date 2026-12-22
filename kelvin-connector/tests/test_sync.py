@@ -1593,12 +1593,19 @@ async def test_handle_host_group_change_bad_name_raises(manager, mock_storage, m
         await manager.handle_host_group_create(event)
 
 
-async def test_handle_host_group_change_school_not_found_raises(manager, mock_storage, mock_mapper):
-    uid = uuid.uuid4()
+@pytest.mark.parametrize(
+    "handler_name, event_fn",
+    [
+        ("handle_host_group_create", _host_group_create_event),
+        ("handle_host_group_modify", _host_group_modify_event),
+    ],
+)
+async def test_handle_host_group_change_of_a_missing_school_is_ignored(
+    manager, mock_storage, handler_name, event_fn
+):
     mock_storage.schools.search.return_value = []
-    event = _host_group_create_event(uid)
-    with pytest.raises(SynchronizationException, match="Unable to find school"):
-        await manager.handle_host_group_create(event)
+    await getattr(manager, handler_name)(event_fn(uuid.uuid4()))
+    mock_storage.schools.modify.assert_not_called()
 
 
 @pytest.mark.parametrize(

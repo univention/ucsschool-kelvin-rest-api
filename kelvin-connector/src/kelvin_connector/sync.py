@@ -1333,8 +1333,6 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         group_name: str,
         hosts: set[str],
         storage: KelvinStorageSession,
-        *,
-        missing_school_ok: bool = False,
     ) -> None:
         m = HOST_GROUP_NAME_RE.match(group_name)
         if m is None:
@@ -1350,13 +1348,14 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
         )
         if not schools:
-            if missing_school_ok:
-                logger.debug(
-                    "School {!r} not in the Kelvin Database, nothing to clear for host group",
-                    school_name,
-                )
-                return
-            raise SynchronizationException(f"Unable to find school with name={school_name} in database.")
+            # Removing an OU changes its host groups after the school's delete
+            # event. A redelivery can't help: the queue sends no later event first.
+            logger.info(
+                "School {!r} not in the Kelvin Database, ignoring host group {!r}",
+                school_name,
+                group_name,
+            )
+            return
         school = schools[0]
         if isinstance(school.public_id, UnsetType):
             raise ValueError(f"Unexpected UnsetType in {school}")
@@ -1395,4 +1394,4 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             # A deleted DC host group means the school no longer has those servers;
             # clear them so the cache does not keep stale entries (v1 reads the
             # group's members live and reports none once it is gone).
-            await self._set_school_servers(props.name, set(), storage, missing_school_ok=True)
+            await self._set_school_servers(props.name, set(), storage)
