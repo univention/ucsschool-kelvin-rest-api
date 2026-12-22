@@ -319,5 +319,7 @@ it gets one that is older than every ``entryCSN``.
 
 One case is left: if an object is created through the Kelvin API and deleted outside of it
 before the listener has processed the create, the listener sends neither a create nor a delete event.
-The object then stays readable through v2 until all objects are synchronized again.
+The object then stays readable through v2 until all objects are synchronized again,
+or, for a group or a user whose primary school it is, until its school is deleted,
+which deletes the school's groups and these users in the Kelvin DB.
 A reconciliation service that periodically compares the Kelvin DB with LDAP would cover it.

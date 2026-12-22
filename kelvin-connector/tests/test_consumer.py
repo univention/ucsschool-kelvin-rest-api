@@ -1285,6 +1285,25 @@ async def test_a_re_promoted_user_gets_its_groups_back(
     assert await _waiting_dns(sqlite_engine) == set()
 
 
+async def test_deleting_a_school_deletes_the_groups_and_users_left_in_it(
+    classes: KelvinConnectorEventHandler, sqlite_engine
+) -> None:
+    handler = classes
+    await handler.handle_event(_user_event(None, _student_at(1)))
+    await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
+    async with sqlite_engine.connect() as connection:
+        (school_id,) = (await connection.execute(text("SELECT public_id FROM school"))).one()
+    school = _school_payload(str(uuid.UUID(str(school_id))))
+
+    assert await handler.handle_event(
+        _queue_event(body={"old": school, "new": None}, topic="container/ou")
+    )
+
+    async with sqlite_engine.connect() as connection:
+        for table in ("school", '"group"', '"user"', "group_member_association"):
+            assert (await connection.execute(text(f"SELECT count(*) FROM {table}"))).scalar() == 0
+
+
 async def test_deleting_a_group_drops_its_waiting_members(
     classes: KelvinConnectorEventHandler, sqlite_engine
 ) -> None:

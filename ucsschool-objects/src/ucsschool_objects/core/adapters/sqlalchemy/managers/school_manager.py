@@ -29,7 +29,11 @@ from ucsschool_objects.core.domain.models import School
 from ucsschool_objects.core.domain.ports.manager import JSONPathOperation, Manager
 from ucsschool_objects.core.domain.query import FilterScalarValue, SearchQuery, SortSpec
 from ucsschool_objects.core.domain.validators import SchoolValidator
-from ucsschool_objects.database_models import School as SchoolModel
+from ucsschool_objects.database_models import (
+    School as SchoolModel,
+    SchoolMembership as SchoolMembershipModel,
+    User as UserModel,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -164,6 +168,17 @@ class SQLAlchemySchoolManager(Manager[School]):
         _apply_school_patch(result, patched)
 
     async def delete(self, public_id: UUID) -> None:
+        # A user lives in its primary school's OU and is deleted with it in
+        # LDAP. Without its own delete event, it would be left without one.
+        school_id = select(SchoolModel.id).where(SchoolModel.public_id == public_id).scalar_subquery()
+        living_here = select(SchoolMembershipModel.user_id).where(
+            SchoolMembershipModel.school_id == school_id, SchoolMembershipModel.is_primary
+        )
+        _ = await self._session.execute(
+            delete(UserModel)
+            .where(UserModel.id.in_(living_here))
+            .execution_options(synchronize_session=False)
+        )
         stmt = delete(SchoolModel).where(SchoolModel.public_id == public_id)
         result = cast(CursorResult[None], await self._session.execute(stmt))
         if result.rowcount == 0:

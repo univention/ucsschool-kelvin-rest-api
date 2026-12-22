@@ -183,8 +183,9 @@ Constraints and indexes
   ``(record_uid, source_uid)``, on ``school_membership (user_id, school_id)``,
   and on ``primary_user_constraint``.
 * B-tree indexes on every ``public_id`` and on the DN mapping columns.
-* Foreign keys mostly cascade on delete; ``group.school_id`` uses
-  ``NO ACTION``.
+* Foreign keys cascade on delete. Deleting a school deletes its groups,
+  and the school manager also deletes the users whose primary school it is.
+  Both can outlive their school when their delete event never arrives.
 
 Indexes for the reverse lookup direction
 """""""""""""""""""""""""""""""""""""""""
