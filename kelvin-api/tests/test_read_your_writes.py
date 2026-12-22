@@ -132,6 +132,60 @@ async def test_group_writes_are_read_back_at_once(
     assert api("get", f"{resource}/{school}/{new_name}").status_code == 404
 
 
+def _member_names(api: Any, resource: str, school: str, name: str) -> set[str]:
+    response = api("get", f"{resource}/{school}/{name}")
+    assert response.status_code == 200, response.text
+    return {url.rstrip("/").rsplit("/", 1)[-1] for url in response.json()["users"]}
+
+
+@pytest.mark.asyncio
+async def test_membership_changes_of_a_user_are_read_back_at_once(
+    v2_only: None,
+    api: Any,
+    retry_until_replicated: Retry,
+    create_ou_using_python: Callable[[], Awaitable[str]],
+    random_user_create_model: Callable[..., Awaitable[UserCreateModel]],
+    random_name: Callable[[], str],
+    schedule_delete_user_name_using_udm: Callable[[str], None],
+    url_fragment: str,
+) -> None:
+    school = await create_ou_using_python()
+    await _school_in_kelvin_db(api, retry_until_replicated, school)
+    old_class, new_class, workgroup = random_name(), random_name(), random_name()
+    for resource, name in (("classes", old_class), ("classes", new_class), ("workgroups", workgroup)):
+        attrs = {"name": name, "school": f"{url_fragment}/schools/{school}"}
+        assert api("post", f"{resource}/", json=attrs).status_code == 201
+    user = await random_user_create_model(
+        school,
+        roles=[f"{url_fragment}/roles/student"],
+        school_classes={school: [old_class]},
+        workgroups={school: [workgroup]},
+    )
+    assert user.name
+    schedule_delete_user_name_using_udm(user.name)
+
+    created = api("post", "users/", data=model_json(user))
+    assert created.status_code == 201, created.text
+    read = api("get", f"users/{user.name}").json()
+    assert read["school_classes"] == {school: [old_class]}
+    assert read["workgroups"] == {school: [workgroup]}
+    assert user.name in _member_names(api, "classes", school, old_class)
+    assert user.name in _member_names(api, "workgroups", school, workgroup)
+
+    moved = api(
+        "patch",
+        f"users/{user.name}",
+        json={"school_classes": {school: [new_class]}, "workgroups": {}},
+    )
+    assert moved.status_code == 200, moved.text
+    read = api("get", f"users/{user.name}").json()
+    assert read["school_classes"] == {school: [new_class]}
+    assert read["workgroups"] == {}
+    assert user.name not in _member_names(api, "classes", school, old_class)
+    assert user.name in _member_names(api, "classes", school, new_class)
+    assert user.name not in _member_names(api, "workgroups", school, workgroup)
+
+
 @pytest.mark.asyncio
 async def test_a_created_school_is_read_back_at_once(
     v2_only: None,

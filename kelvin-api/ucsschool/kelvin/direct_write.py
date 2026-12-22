@@ -9,18 +9,23 @@ from typing import Any, Protocol, TypeVar
 from uuid import UUID
 
 from kelvin_connector.models import GroupPayload, SchoolPayload, UserPayload
+from kelvin_connector.ports import DNIDMapperFactory
 from kelvin_connector.sync import SynchronizationManager
 from ldap import explode_dn
 from pydantic import BaseModel
 from ucsschool_objects import (
+    EntityNotFound,
     Filter,
     KelvinStorageSession,
     KelvinStorageSessionFactory,
     LoadSpec,
     Manager,
+    ObjectType,
     Operator,
     SearchQuery,
+    User,
 )
+from ucsschool_objects.core.adapters.sqlalchemy import sqlalchemy_mapper_factory
 
 from udm_rest_client import UDM, NoObject, UdmObject
 
@@ -40,6 +45,7 @@ GROUPS_MODULE = "groups/group"
 SCHOOLS_MODULE = "container/ou"
 
 _NAME_ONLY = LoadSpec.from_attributes("name")
+_MEMBERSHIPS_ONLY = LoadSpec.from_attributes("school_memberships")
 
 
 class DirectWriteResult(enum.StrEnum):
@@ -75,10 +81,14 @@ class DirectWriter:
     """
 
     def __init__(
-        self, storage_factory: KelvinStorageSessionFactory, manager: SynchronizationManager
+        self,
+        storage_factory: KelvinStorageSessionFactory,
+        manager: SynchronizationManager,
+        mapper_factory: DNIDMapperFactory = sqlalchemy_mapper_factory,
     ) -> None:
         self._storage_factory = storage_factory
         self._manager = manager
+        self._mapper_factory = mapper_factory
 
     async def find_user(self, name: str) -> UUID | None:
         return await self._find("user", name, lambda storage: storage.users)
@@ -105,6 +115,18 @@ class DirectWriter:
     async def user_written(
         self, udm: UDM, *, dn: str, public_id: UUID | None, create: bool
     ) -> DirectWriteResult:
+        """Store the user, then the classes and workgroups it joined or left.
+
+        Group events alone set the members, so the user's own state can't
+        link it to a group. A membership change doesn't change the user's
+        ``entryCSN`` either, so the groups are written even if the user's
+        state is stored already.
+        """
+        linked_before = await self._linked_groups(public_id)
+
+        async def memberships_written(user: UdmObject) -> None:
+            await self._memberships_written(udm, user, linked_before)
+
         return await self._written(
             udm,
             USERS_MODULE,
@@ -114,6 +136,67 @@ class DirectWriter:
             dn=dn,
             public_id=public_id,
             create=create,
+            then=memberships_written,
+        )
+
+    async def _linked_groups(self, public_id: UUID | None) -> set[UUID]:
+        if public_id is None:
+            return set()
+        try:
+            async with self._storage_factory.session_scope() as storage:
+                user: User = await storage.users.get(public_id, load=_MEMBERSHIPS_ONLY)
+        except EntityNotFound:
+            return set()
+        except Exception:
+            logger.warning(
+                "Reading the groups of user %s from the Kelvin DB failed.", public_id, exc_info=True
+            )
+            return set()
+        return {
+            group.public_id
+            for membership in user.school_memberships.values()
+            for group in membership.groups
+            if isinstance(group.public_id, UUID)
+        }
+
+    async def _memberships_written(self, udm: UDM, user: UdmObject, linked_before: set[UUID]) -> None:
+        start = time.perf_counter()
+        try:
+            async with self._storage_factory.session_scope() as storage:
+                linked_after = await self._mapper_factory(storage).dns_to_public_ids(
+                    ObjectType.GROUP, list(user.props.get("groups") or [])
+                )
+        except Exception:
+            logger.warning(
+                "Looking up the groups of %r in the Kelvin DB failed, leaving them to the queue.",
+                user.dn,
+                exc_info=True,
+            )
+            return
+        changed = linked_before ^ set(linked_after.values())
+        results = [
+            await self._written(
+                udm,
+                GROUPS_MODULE,
+                GroupPayload,
+                self._manager.apply_group,
+                self._manager.remove_vanished_group,
+                dn=None,
+                public_id=group_id,
+                create=False,
+            )
+            for group_id in sorted(changed)
+        ]
+        if not results:
+            return
+        groups_ms = (time.perf_counter() - start) * 1000
+        logger.info(
+            "%r: %d group(s) with changed membership written (%s), groups_ms=%.1f",
+            user.dn,
+            len(results),
+            ", ".join(sorted(str(result) for result in results)),
+            groups_ms,
+            extra={"groups_written": len(results), "groups_ms": round(groups_ms, 1)},
         )
 
     async def group_written(
@@ -181,6 +264,7 @@ class DirectWriter:
         dn: str | None,
         public_id: UUID | None,
         create: bool,
+        then: Callable[[UdmObject], Awaitable[None]] | None = None,
     ) -> DirectWriteResult:
         try:
             obj = await self._fetch(udm, module, dn=dn, public_id=public_id)
@@ -206,6 +290,8 @@ class DirectWriter:
                 exc_info=True,
             )
             return DirectWriteResult.FAILED
+        if then is not None:
+            await then(obj)
         return DirectWriteResult.STORED if stored else DirectWriteResult.ALREADY_STORED
 
     @staticmethod
