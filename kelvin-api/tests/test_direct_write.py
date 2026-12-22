@@ -14,7 +14,7 @@ from kelvin_connector.sync import SynchronizationManager
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import StaticPool
-from ucsschool_objects import LoadSpec, User
+from ucsschool_objects import LoadSpec, Role, User
 from ucsschool_objects.core.adapters.sqlalchemy import (
     build_kelvin_storage_session_factory,
     sqlalchemy_mapper_factory,
@@ -96,6 +96,26 @@ def _student(csn: str = CSN, lastname: str = "Student") -> SimpleNamespace:
     )
 
 
+OTHER_CLASS_DN = CLASS_DN.replace("Democlass", "Otherclass")
+OTHER_CLASS_ID = uuid.uuid4()
+
+
+def _other_class(csn: str = CSN) -> SimpleNamespace:
+    other = _school_class(csn)
+    other.dn = OTHER_CLASS_DN
+    other.props = {
+        **other.props,
+        "name": "DEMOSCHOOL-Otherclass",
+        "univentionObjectIdentifier": str(OTHER_CLASS_ID),
+    }
+    return other
+
+
+def _members(group: SimpleNamespace, *dns: str) -> SimpleNamespace:
+    group.props = {**group.props, "users": list(dns)}
+    return group
+
+
 class FakeUDM:
     """Answers GET by DN and the search by univentionObjectIdentifier from a dict of objects."""
 
@@ -134,7 +154,10 @@ async def storage_factory() -> AsyncIterator[Any]:
     event.listen(engine.sync_engine, "connect", _enable_foreign_keys)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    yield build_kelvin_storage_session_factory(engine)
+    factory = build_kelvin_storage_session_factory(engine)
+    async with factory.transaction_scope() as storage:
+        await storage.roles.create(Role(name="school_class", display_name={}))
+    yield factory
     await engine.dispose()
 
 
@@ -207,11 +230,12 @@ async def test_a_modification_is_found_by_its_identifier(
     assert await _stored_user(storage_factory) == (STUDENT_ID, "Renamed")
 
 
-async def test_a_modification_without_a_stored_object_is_fetched_by_dn(
-    writer: DirectWriter, udm: Any, storage_factory: Any
+@pytest.mark.parametrize("public_id", [None, STUDENT_ID], ids=["by-dn", "by-identifier"])
+async def test_a_modification_of_a_user_not_stored_yet_is_stored(
+    writer: DirectWriter, udm: Any, storage_factory: Any, public_id: uuid.UUID | None
 ) -> None:
     assert await writer.school_created(udm, dn=SCHOOL_DN) is DirectWriteResult.STORED
-    result = await writer.user_written(udm, dn=STUDENT_DN, public_id=None, create=False)
+    result = await writer.user_written(udm, dn=STUDENT_DN, public_id=public_id, create=False)
     assert result is DirectWriteResult.STORED
     assert await _stored_user(storage_factory) is not None
 
@@ -331,8 +355,13 @@ async def test_failing_database_writes_are_logged(udm: Any, caplog: pytest.LogCa
             is DirectWriteResult.FAILED
         )
         assert await failing.user_deleted(STUDENT_ID, "demo_student") is DirectWriteResult.FAILED
+        assert (
+            await failing.user_written(udm, dn=STUDENT_DN, public_id=STUDENT_ID, create=False)
+            is DirectWriteResult.FAILED
+        )
         assert await failing.find_user("demo_student") is None
-    assert len(caplog.records) == 3
+    assert len(caplog.records) == 5
+    assert "Reading the groups of user" in caplog.text
 
 
 async def test_write_through_logs_the_timing(
@@ -360,6 +389,77 @@ async def test_write_through_stores_nothing_if_the_udm_write_fails(writer: Direc
             "user create", None, AsyncMock(side_effect=RuntimeError("409")), direct_write
         )
     direct_write.assert_not_awaited()
+
+
+# ── Group memberships ─────────────────────────────────────────────────────────
+
+
+async def _linked_classes(storage_factory: Any) -> set[uuid.UUID]:
+    async with storage_factory.session_scope() as storage:
+        user = await storage.users.get(STUDENT_ID, load=LoadSpec.from_model(User))
+    return {
+        group.public_id for membership in user.school_memberships.values() for group in membership.groups
+    }
+
+
+async def test_a_user_write_stores_the_groups_it_joined_and_left(
+    writer: DirectWriter, udm: Any, storage_factory: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    udm.objects[OTHER_CLASS_DN] = _other_class()
+    assert await writer.school_created(udm, dn=SCHOOL_DN) is DirectWriteResult.STORED
+    for dn in (CLASS_DN, OTHER_CLASS_DN):
+        assert await writer.group_written(udm, dn=dn, public_id=None, create=True) is (
+            DirectWriteResult.STORED
+        )
+    udm.objects[CLASS_DN] = _members(_school_class(NEWER_CSN), STUDENT_DN)
+    result = await writer.user_written(udm, dn=STUDENT_DN, public_id=None, create=True)
+    assert result is DirectWriteResult.STORED
+    assert await _linked_classes(storage_factory) == {CLASS_ID}
+
+    moved = _student()
+    moved.props = {**moved.props, "groups": [OTHER_CLASS_DN]}
+    udm.objects[STUDENT_DN] = moved
+    udm.objects[CLASS_DN] = _school_class("20261221130001.000000Z#000000#000#000000")
+    udm.objects[OTHER_CLASS_DN] = _members(_other_class(NEWER_CSN), STUDENT_DN)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="ucsschool.kelvin.direct_write"):
+        result = await writer.user_written(udm, dn=STUDENT_DN, public_id=STUDENT_ID, create=False)
+
+    assert result is DirectWriteResult.ALREADY_STORED
+    assert await _linked_classes(storage_factory) == {OTHER_CLASS_ID}
+    (record,) = [record for record in caplog.records if "groups_written" in record.__dict__]
+    assert record.__dict__["groups_written"] == 2
+    assert record.__dict__["groups_ms"] >= 0
+
+
+async def test_a_user_write_without_membership_changes_writes_no_group(
+    writer: DirectWriter, udm: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    udm.objects[CLASS_DN] = _members(_school_class(), STUDENT_DN)
+    await _create_all(writer, udm)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="ucsschool.kelvin.direct_write"):
+        result = await writer.user_written(udm, dn=STUDENT_DN, public_id=STUDENT_ID, create=False)
+    assert result is DirectWriteResult.ALREADY_STORED
+    assert not [record for record in caplog.records if "groups_written" in record.__dict__]
+
+
+async def test_a_failing_group_lookup_leaves_the_groups_to_the_queue(
+    storage_factory: Any, udm: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    def failing_mapper(_: Any) -> Any:
+        raise RuntimeError("database gone")
+
+    writer = DirectWriter(
+        storage_factory,
+        SynchronizationManager(storage_factory, sqlalchemy_mapper_factory),
+        failing_mapper,
+    )
+    assert await writer.school_created(udm, dn=SCHOOL_DN) is DirectWriteResult.STORED
+    with caplog.at_level(logging.WARNING, logger="ucsschool.kelvin.direct_write"):
+        result = await writer.user_written(udm, dn=STUDENT_DN, public_id=None, create=True)
+    assert result is DirectWriteResult.STORED
+    assert "Looking up the groups" in caplog.text
 
 
 # ── v2 route handlers ─────────────────────────────────────────────────────────
