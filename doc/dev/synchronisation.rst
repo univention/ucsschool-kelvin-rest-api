@@ -238,7 +238,8 @@ and skips the event with a log line if the claim fails:
 * A create or modify applies only if its ``entryCSN`` is newer than the stored one.
   Redelivered, replayed and out-of-order events therefore can't overwrite a newer state.
 * A delete stores a tombstone with the deleted object's last ``entryCSN``
-  and removes the row only if the tombstone is newer than the stored version.
+  and removes the row only if the tombstone is newer than the newest version an event delivered,
+  see :ref:`deletes-after-a-kelvin-write`.
   Only a create, such as a prefill or a restore from the recycle bin,
   can bring back a deleted object, and only with a newer ``entryCSN``.
 * A user or group that loses its school role (``handle_*_demote``) is removed without a tombstone,
@@ -259,3 +260,35 @@ and skips the event with a log line if the claim fails:
    so it only replaces rows whose stored version is older.
    To rewrite rows that already have the current version, empty the ``object_version`` table first,
    as the administrator documentation describes for synchronizing all objects again.
+
+.. _deletes-after-a-kelvin-write:
+
+Deletes after a write through the Kelvin API
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A v2 write stores the written object in the Kelvin DB right away, with the ``entryCSN`` it reads back from UDM.
+That version can be newer than anything the events have delivered for the object.
+If the object is deleted outside the Kelvin API before the listener has processed that write,
+the listener sends no event for the write, because the object is already gone,
+and the delete event carries the last state the listener knew, which is older than the stored version.
+
+So the ``object_version`` table keeps a second version, ``event_csn``:
+the newest ``entryCSN`` an event delivered, recorded even when the event itself is outdated.
+A write through the Kelvin API doesn't change it.
+A delete applies if its tombstone is newer than ``event_csn``, or if no event has delivered a version yet.
+Every event of an object precedes its delete event in the queue,
+so only a state after the deletion, such as a restore from the recycle bin, can keep an older delete out.
+A tombstone that applies replaces both versions, so that a later restore can bring the object back.
+
+A delete through the Kelvin API reads the object's ``entryCSN`` from UDM right before it deletes the object,
+then removes the row and stores the tombstone of that version,
+so that none of the object's queued events brings it back, not even its create.
+If that read fails, or a write finds the object gone from UDM, the version is only marked deleted.
+This keeps out the queued modify events, but not a queued create.
+If the object has no version yet, for example because it was stored before the version guard existed,
+it gets one that is older than every ``entryCSN``.
+
+One case is left: if an object is created through the Kelvin API and deleted outside of it
+before the listener has processed the create, the listener sends neither a create nor a delete event.
+The object then stays readable through v2 until all objects are synchronized again.
+A reconciliation service that periodically compares the Kelvin DB with LDAP would cover it.
