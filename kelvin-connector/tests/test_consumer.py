@@ -976,6 +976,23 @@ async def test_merged_event_replaces_school(
     assert await school_ids() == [uuid.UUID(new_id)]
 
 
+@pytest.mark.parametrize("operation", ["create", "modify"])
+async def test_a_stored_school_holding_the_name_of_another_school_is_removed(
+    storage: tuple[KelvinConnectorEventHandler, SchoolIds], operation: str
+) -> None:
+    handler, school_ids = storage
+    stale_id, new_id = _uid(), _uid()
+    await handler.handle_event(_school_event(None, _school_payload(stale_id)))
+    new = _school_payload(new_id)
+    if operation == "modify":
+        renamed = deepcopy(new)
+        renamed["properties"]["name"] = "otherschool"
+        await handler.handle_event(_school_event(None, renamed))
+        new["properties"]["entryCSN"] = _LATER_CSN
+    await handler.handle_event(_school_event(None if operation == "create" else new, new))
+    assert await school_ids() == [uuid.UUID(new_id)]
+
+
 async def test_merged_event_keeps_old_school_when_create_fails(
     storage: tuple[KelvinConnectorEventHandler, SchoolIds],
 ) -> None:
@@ -1246,6 +1263,58 @@ async def test_deleting_a_school_deletes_the_groups_and_users_left_in_it(
     async with sqlite_engine.connect() as connection:
         for table in ("school", '"group"', '"user"', "group_member_association"):
             assert (await connection.execute(text(f"SELECT count(*) FROM {table}"))).scalar() == 0
+
+
+@pytest.mark.parametrize(
+    "key",
+    [{"username": "taken"}, {"mailPrimaryAddress": "taken@test"}, {"ucsschoolRecordUID": "taken"}],
+    ids=["name", "email", "record_uid"],
+)
+@pytest.mark.parametrize("create", [True, False], ids=["create", "modify"])
+async def test_a_stored_user_holding_a_key_of_another_user_is_removed(
+    users: tuple[KelvinConnectorEventHandler, Lastnames], key: dict[str, str], create: bool
+) -> None:
+    handler, lastnames = users
+    assert await handler.handle_event(
+        _user_event(None, _named_user("gone", "student", lastname="Gone", **key))
+    )
+    new = _named_user("new", "student", lastname="New", entryCSN=_csn(2))
+    new_with_key = deepcopy(new)
+    new_with_key["properties"] |= {"entryCSN": _csn(3), **key}
+
+    if create:
+        assert await handler.handle_event(_user_event(None, new_with_key))
+    else:
+        assert await handler.handle_event(_user_event(None, new))
+        assert await handler.handle_event(_user_event(new, new_with_key))
+
+    assert await lastnames() == {new["properties"]["univentionObjectIdentifier"]: "New"}
+
+
+@pytest.mark.parametrize("create", [True, False], ids=["create", "modify"])
+async def test_a_stored_group_holding_the_name_of_another_group_is_removed(
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine, create: bool
+) -> None:
+    handler, _ = users
+    assert await handler.handle_event(_group_event(None, _group_payload()))
+    new = _group_payload()
+    new["dn"] = "cn=other,cn=klassen,dc=test"
+    new["properties"] |= {"name": "other", "entryCSN": _csn(2)}
+    renamed = deepcopy(new)
+    renamed["dn"] = _group_payload()["dn"]
+    renamed["properties"] |= {"name": "testgroup", "entryCSN": _csn(3)}
+
+    if create:
+        assert await handler.handle_event(_group_event(None, renamed))
+    else:
+        assert await handler.handle_event(_group_event(None, new))
+        assert await handler.handle_event(_group_event(new, renamed))
+
+    async with sqlite_engine.connect() as connection:
+        rows = (await connection.execute(text('SELECT public_id FROM "group"'))).scalars().all()
+    assert [str(uuid.UUID(str(row))) for row in rows] == [
+        new["properties"]["univentionObjectIdentifier"]
+    ]
 
 
 async def test_deleting_a_group_drops_its_waiting_members(

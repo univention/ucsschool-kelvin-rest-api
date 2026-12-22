@@ -317,9 +317,15 @@ This keeps out the queued modify events, but not a queued create.
 If the object has no version yet, for example because it was stored before the version guard existed,
 it gets one that is older than every ``entryCSN``.
 
+Storing a user, group or school removes any other stored object of its kind that has its name,
+for users and groups its email address, or, for a user, its record UID and source UID, as these are unique in the Kelvin DB.
+LDAP keeps names and email addresses unique, so the other object is gone from LDAP,
+or renamed by an event still to come, which stores it again.
+
 One case is left: if an object is created through the Kelvin API and deleted outside of it
 before the listener has processed the create, the listener sends neither a create nor a delete event.
-The object then stays readable through v2 until all objects are synchronized again,
-or, for a group or a user whose primary school it is, until its school is deleted,
-which deletes the school's groups and these users in the Kelvin DB.
+The object then stays readable through v2 until another object takes its name, email address, or record UID,
+until its school is deleted for a group or for a user whose primary school it is,
+or until the version 2 database is emptied and all objects are synchronized again.
+Synchronizing all objects again without emptying the database doesn't remove it.
 A reconciliation service that periodically compares the Kelvin DB with LDAP would cover it.
