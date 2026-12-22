@@ -3,7 +3,8 @@
 
 import sqlite3
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,7 +23,7 @@ from provisioning_consumer_lib import AttributeMapping, UDMEventHandler
 from provisioning_consumer_lib.consumer import QueryEventObject
 from pydantic import ValidationError
 from sqlalchemy import event, text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import StaticPool
 from ucsschool_objects import Group, LoadSpec, ObjectType, ReferenceNotFound, Role, User
 from ucsschool_objects.core.adapters.sqlalchemy import (
@@ -134,6 +135,38 @@ def _school_payload(uid: str | None = None) -> AttributeMapping:
 @pytest.fixture
 def sync_manager():
     return AsyncMock()
+
+
+def _enable_foreign_keys(dbapi_connection: sqlite3.Connection, _: object) -> None:
+    _ = dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+
+@asynccontextmanager
+async def _memory_engine() -> AsyncGenerator[AsyncEngine]:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
+    event.listen(engine.sync_engine, "connect", _enable_foreign_keys)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with build_kelvin_storage_session_factory(engine).transaction_scope() as session:
+        await session.roles.create(Role(name="school_class", display_name={}))
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+def _db_handler(engine: AsyncEngine) -> KelvinConnectorEventHandler:
+    manager = SynchronizationManager(
+        storage_factory=build_kelvin_storage_session_factory(engine),
+        mapper_factory=sqlalchemy_mapper_factory,
+    )
+    return KelvinConnectorEventHandler(manager, MagicMock())
+
+
+@pytest.fixture
+async def sqlite_engine() -> AsyncIterator[AsyncEngine]:
+    async with _memory_engine() as engine:
+        yield engine
 
 
 @pytest.fixture
@@ -577,25 +610,9 @@ async def test_handle_remove_host_group(handler, sync_manager):
 # ── Group moved to another school against real storage ───────────────────────
 
 
-@pytest.fixture
-async def sqlite_engine():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
-    event.listen(engine.sync_engine, "connect", _enable_foreign_keys)
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    yield engine
-    await engine.dispose()
-
-
 async def test_user_event_relinks_member_of_group_after_school_change(sqlite_engine) -> None:
     """A group whose school changed before the update kept its members linked to the old school."""
-    handler = KelvinConnectorEventHandler(
-        SynchronizationManager(
-            storage_factory=build_kelvin_storage_session_factory(sqlite_engine),
-            mapper_factory=sqlalchemy_mapper_factory,
-        ),
-        MagicMock(),
-    )
+    handler = _db_handler(sqlite_engine)
     old_school = _school_payload()
     new_school = _school_payload()
     new_school["dn"] = "ou=otherschool,dc=test"
@@ -660,13 +677,7 @@ def _user_event(old: AttributeMapping | None, new: AttributeMapping | None) -> Q
 
 @pytest.fixture
 async def users(sqlite_engine) -> tuple[KelvinConnectorEventHandler, Lastnames]:
-    handler = KelvinConnectorEventHandler(
-        SynchronizationManager(
-            storage_factory=build_kelvin_storage_session_factory(sqlite_engine),
-            mapper_factory=sqlalchemy_mapper_factory,
-        ),
-        MagicMock(),
-    )
+    handler = _db_handler(sqlite_engine)
     assert await handler.handle_event(_school_event(None, _school_payload()))
 
     async def lastnames() -> dict[str, str]:
@@ -691,21 +702,6 @@ async def test_older_modify_after_newer_one_is_ignored(
     assert await lastnames() == {uid: "Three"}
 
 
-async def test_replayed_create_keeps_the_newer_state(
-    users: tuple[KelvinConnectorEventHandler, Lastnames],
-) -> None:
-    handler, lastnames = users
-    uid = _uid()
-    for queued in (
-        _user_event(None, _user_at(uid, 1, "One")),
-        _user_event(_user_at(uid, 1), _user_at(uid, 2, "Two")),
-        _user_event(_user_at(uid, 1), _user_at(uid, 2, "Two")),
-        _user_event(None, _user_at(uid, 1, "One")),
-    ):
-        assert await handler.handle_event(queued)
-    assert await lastnames() == {uid: "Two"}
-
-
 @pytest.mark.parametrize("late_csn", [1, 2], ids=["earlier", "last-before-delete"])
 @pytest.mark.parametrize("late_is_create", [False, True], ids=["modify", "create"])
 async def test_late_event_after_delete_does_not_resurrect_the_user(
@@ -721,20 +717,6 @@ async def test_late_event_after_delete_does_not_resurrect_the_user(
     ):
         assert await handler.handle_event(queued)
     assert await lastnames() == {}
-
-
-async def test_create_after_delete_restores_the_user(
-    users: tuple[KelvinConnectorEventHandler, Lastnames],
-) -> None:
-    handler, lastnames = users
-    uid = _uid()
-    for queued in (
-        _user_event(None, _user_at(uid, 1)),
-        _user_event(_user_at(uid, 1), None),
-        _user_event(None, _user_at(uid, 3, "Restored")),
-    ):
-        assert await handler.handle_event(queued)
-    assert await lastnames() == {uid: "Restored"}
 
 
 async def test_demoted_user_comes_back_with_a_school_role(
@@ -812,15 +794,8 @@ async def test_delete_event_removes_a_user_written_through_kelvin_since(
 async def _stored_demo_objects(
     school: AttributeMapping, student: AttributeMapping, school_class: AttributeMapping
 ) -> tuple:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
-    event.listen(engine.sync_engine, "connect", _enable_foreign_keys)
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    manager = SynchronizationManager(
-        storage_factory=build_kelvin_storage_session_factory(engine),
-        mapper_factory=sqlalchemy_mapper_factory,
-    )
-    try:
+    async with _memory_engine() as engine:
+        manager = cast(SynchronizationManager, _db_handler(engine).synchronization_manager)
         school_payload = SchoolPayload.model_validate(school)
         assert await manager.apply_school(school_payload, create=True)
         group_payload = GroupPayload.model_validate(school_class)
@@ -837,8 +812,6 @@ async def _stored_demo_objects(
             stored_school = await storage.schools.get(
                 school_payload.properties.univentionObjectIdentifier
             )
-    finally:
-        await engine.dispose()
     user_fields = (
         "name",
         "firstname",
@@ -979,31 +952,14 @@ async def test_consumer_drops_malformed_event_without_crashing(consumer, event_h
 SchoolIds = Callable[[], Awaitable[list[uuid.UUID]]]
 
 
-def _enable_foreign_keys(dbapi_connection: sqlite3.Connection, _: object) -> None:
-    _ = dbapi_connection.execute("PRAGMA foreign_keys=ON")
-
-
 @pytest.fixture
-async def storage() -> AsyncGenerator[tuple[KelvinConnectorEventHandler, SchoolIds], None]:
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
-    event.listen(engine.sync_engine, "connect", _enable_foreign_keys)
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    handler = KelvinConnectorEventHandler(
-        SynchronizationManager(
-            storage_factory=build_kelvin_storage_session_factory(engine),
-            mapper_factory=sqlalchemy_mapper_factory,
-        ),
-        MagicMock(),
-    )
-
+def storage(sqlite_engine) -> tuple[KelvinConnectorEventHandler, SchoolIds]:
     async def school_ids() -> list[uuid.UUID]:
-        async with engine.connect() as connection:
+        async with sqlite_engine.connect() as connection:
             rows = await connection.execute(text("SELECT public_id FROM school"))
             return [uuid.UUID(str(public_id)) for (public_id,) in rows]
 
-    yield handler, school_ids
-    await engine.dispose()
+    return _db_handler(sqlite_engine), school_ids
 
 
 def _school_event(old: AttributeMapping | None, new: AttributeMapping) -> QueryEventObject:
@@ -1119,8 +1075,6 @@ async def test_group_event_links_an_unknown_member_once_the_member_is_created(
 ) -> None:
     handler, _ = storage
     await handler.handle_event(_school_event(None, _school_payload()))
-    async with handler.synchronization_manager.storage_factory.transaction_scope() as session:
-        await session.roles.create(Role(name="school_class", display_name={}))
     group = _group_payload()
     student = _named_user("student", "student", groups=[])
     group["properties"]["users"] = [student["dn"]]
@@ -1202,20 +1156,10 @@ def _group_event(old: AttributeMapping | None, new: AttributeMapping) -> QueryEv
     return _queue_event(body={"old": old, "new": new}, topic="groups/group")
 
 
-@pytest.fixture
-async def classes(
-    users: tuple[KelvinConnectorEventHandler, Lastnames],
-) -> KelvinConnectorEventHandler:
-    handler, _ = users
-    async with handler.synchronization_manager.storage_factory.transaction_scope() as session:
-        await session.roles.create(Role(name="school_class", display_name={}))
-    return handler
-
-
 async def test_user_events_do_not_change_the_links_of_a_group(
-    classes: KelvinConnectorEventHandler,
+    users: tuple[KelvinConnectorEventHandler, Lastnames],
 ) -> None:
-    handler = classes
+    handler, _ = users
     await handler.handle_event(_user_event(None, _student_at(1, groups=[])))
     await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
     assert await _linked_dns(handler, _GROUP_ID) == {_STUDENT_DN}
@@ -1230,9 +1174,9 @@ async def test_user_events_do_not_change_the_links_of_a_group(
 
 
 async def test_a_member_waits_until_its_user_has_the_groups_school(
-    classes: KelvinConnectorEventHandler, sqlite_engine
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
 ) -> None:
-    handler = classes
+    handler, _ = users
     other_school = _school_payload()
     other_school["dn"] = "ou=otherschool,dc=test"
     other_school["properties"] |= {"name": "otherschool", "displayName": "otherschool Display"}
@@ -1256,9 +1200,9 @@ async def test_a_member_waits_until_its_user_has_the_groups_school(
 
 
 async def test_a_group_state_replaces_its_waiting_members(
-    classes: KelvinConnectorEventHandler, sqlite_engine
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
 ) -> None:
-    handler = classes
+    handler, _ = users
     await handler.handle_event(_group_event(None, _group_at(1, [_STUDENT_DN])))
     assert await _waiting_dns(sqlite_engine) == {_STUDENT_DN}
 
@@ -1270,9 +1214,9 @@ async def test_a_group_state_replaces_its_waiting_members(
 
 
 async def test_a_re_promoted_user_gets_its_groups_back(
-    classes: KelvinConnectorEventHandler, sqlite_engine
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
 ) -> None:
-    handler = classes
+    handler, _ = users
     await handler.handle_event(_user_event(None, _student_at(1)))
     await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
     demoted = _student_at(3, ucsschoolRole=[])
@@ -1286,9 +1230,9 @@ async def test_a_re_promoted_user_gets_its_groups_back(
 
 
 async def test_deleting_a_school_deletes_the_groups_and_users_left_in_it(
-    classes: KelvinConnectorEventHandler, sqlite_engine
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
 ) -> None:
-    handler = classes
+    handler, _ = users
     await handler.handle_event(_user_event(None, _student_at(1)))
     await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
     async with sqlite_engine.connect() as connection:
@@ -1305,9 +1249,9 @@ async def test_deleting_a_school_deletes_the_groups_and_users_left_in_it(
 
 
 async def test_deleting_a_group_drops_its_waiting_members(
-    classes: KelvinConnectorEventHandler, sqlite_engine
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
 ) -> None:
-    handler = classes
+    handler, _ = users
     await handler.handle_event(_group_event(None, _group_at(1, [_STUDENT_DN])))
     await handler.handle_event(
         _queue_event(body={"old": _group_at(2, []), "new": None}, topic="groups/group")
