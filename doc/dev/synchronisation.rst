@@ -244,6 +244,8 @@ and skips the event with a log line if the claim fails:
   can bring back a deleted object, and only with a newer ``entryCSN``.
 * A user or group that loses its school role (``handle_*_demote``) is removed without a tombstone,
   since it still exists in LDAP. It comes back with its next event that carries a school role.
+  A demoted user's group links are kept as waiting members,
+  because its groups still list it and send no event when it gets the role back.
 * A modify event whose ``univentionObjectIdentifier`` changed (a delete and a re-create of the same DN)
   stores a tombstone for the old identifier and claims the new one like a create.
 * A DC host group has a version of its own, so its events don't compete with the school's events.

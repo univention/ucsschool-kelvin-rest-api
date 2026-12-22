@@ -215,7 +215,9 @@ class SQLAlchemyGroupManager(Manager[Group]):
                 selectinload(GroupModel.roles).load_only(RoleModel.public_id, *role_scalar_columns()),
                 selectinload(GroupModel.school),
                 selectinload(GroupModel.member_roles),
-                selectinload(GroupModel.members).selectinload(SchoolMembershipModel.user),
+                selectinload(GroupModel.members)
+                .selectinload(SchoolMembershipModel.user)
+                .load_only(UserModel.public_id, UserModel.name),
                 selectinload(GroupModel.allowed_email_senders_users),
                 selectinload(GroupModel.allowed_email_senders_groups),
             )

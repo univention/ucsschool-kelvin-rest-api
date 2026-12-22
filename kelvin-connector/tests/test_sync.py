@@ -762,7 +762,7 @@ async def test_handle_user_modify_calls_modify_when_patch_is_non_empty(
 ):
     uid = uuid.uuid4()
     school = make_school("testschool")
-    current_user = make_user(uid=uid, school_memberships=UNLOADED)
+    current_user = make_user(uid=uid)
     current_user.firstname = "OldFirst"
     mock_storage.users.get.return_value = current_user
     mock_storage.schools.search.return_value = [school]
@@ -873,22 +873,18 @@ async def test_handle_user_modify_same_group_at_different_load_depth_is_no_chang
     mock_storage.users.modify.assert_not_called()
 
 
-async def test_handle_user_modify_group_change_replaces_membership_groups_atomically(
-    manager, mock_storage, mock_mapper
-):
+async def test_handle_user_modify_keeps_the_stored_group_links(manager, mock_storage, mock_mapper):
+    """Group events alone set the links: a user's own groups can be older than a group's state."""
     uid = uuid.uuid4()
-    new_group_uid = uuid.uuid4()
-    group_dn = "cn=testschool-newgroup,cn=groups,dc=test"
     school = make_school("testschool")
     teacher_role = make_role("teacher")
-    baseline_group = make_group("testschool-oldgroup", school)
-    fresh_group = _half_loaded_group("testschool-newgroup", school, uid=new_group_uid)
+    linked_group = make_group("testschool-linked", school)
 
     current_user = make_user(
         uid=uid,
         school_memberships={
             school.public_id: SchoolMembership(
-                school=school, is_primary=True, roles={teacher_role}, groups={baseline_group}
+                school=school, is_primary=True, roles={teacher_role}, groups={linked_group}
             )
         },
     )
@@ -896,20 +892,14 @@ async def test_handle_user_modify_group_change_replaces_membership_groups_atomic
     mock_storage.users.get.return_value = current_user
     mock_storage.schools.search.return_value = [school]
     mock_storage.roles.search.return_value = [teacher_role]
-    mock_mapper.dns_to_public_ids.return_value = {group_dn: new_group_uid}
-    mock_storage.groups.search.return_value = [fresh_group]
+    mock_storage.groups.search.return_value = [linked_group]
 
-    event = _user_modify_event(uid, extra_props={"groups": [group_dn]})
+    event = _user_modify_event(uid, extra_props={"groups": ["cn=testschool-other,cn=groups,dc=test"]})
+    current_user.udm_properties = _udm_properties(event.new.properties)
     await manager.handle_user_modify(event)
 
-    mock_storage.users.modify.assert_called_once()
-    ops = mock_storage.users.modify.call_args[0][1]
-    groups_path = f"/school_memberships/{school.public_id}/groups"
-    (groups_op,) = [op for op in ops if op["path"] == groups_path]
-    assert groups_op["op"] == "replace"
-    assert [g["public_id"] for g in groups_op["value"]] == [str(new_group_uid)]
-    # no operation reaches inside a referenced group or role
-    assert not any(op["path"].startswith(f"{groups_path}/") for op in ops)
+    mock_storage.users.modify.assert_not_called()
+    assert ObjectType.GROUP not in {c.args[0] for c in mock_mapper.dns_to_public_ids.call_args_list}
 
 
 async def test_handle_user_modify_school_move_moves_primary_flag(manager, mock_storage, mock_mapper):
@@ -998,7 +988,7 @@ async def test_handle_user_modify_generates_record_uid_and_source_uid(
     manager, mock_storage, mock_mapper
 ):
     uid = uuid.uuid4()
-    current_user = make_user(uid=uid, school_memberships=UNLOADED)
+    current_user = make_user(uid=uid)
     current_user.record_uid = "old_record"
     current_user.source_uid = "old_source"
     mock_storage.users.get.return_value = current_user
@@ -1040,7 +1030,7 @@ async def test_handle_user_modify_generates_record_uid_and_source_uid(
 def test_apply_user_changes_covers_all_branches(manager):
     uid = uuid.uuid4()
     school = make_school()
-    user = make_user(uid=uid, school_memberships=UNLOADED)
+    user = make_user(uid=uid)
     ward = make_user(name="ward", uid=uuid.uuid4())
     membership = SchoolMembership(school=school, is_primary=True, roles=set(), groups=set())
 
@@ -1656,7 +1646,7 @@ async def test_handle_host_group_change_unset_public_id_raises(manager, mock_sto
 async def test_handle_user_create_updates_when_already_exists(manager, mock_storage, mock_mapper):
     uid = uuid.uuid4()
     school = make_school("testschool")
-    current_user = make_user(uid=uid, school_memberships=UNLOADED)
+    current_user = make_user(uid=uid)
     current_user.firstname = "OldFirst"
     mock_storage.schools.search.return_value = [school]
     mock_storage.users.get.return_value = current_user
@@ -1899,10 +1889,19 @@ async def test_demote_removes_the_object_without_a_tombstone(
     manager, mock_storage, method, make_event, objects
 ):
     uid = uuid.uuid4()
+    mock_storage.users.get.return_value = make_user(uid=uid)
     await getattr(manager, method)(make_event(uid))
     mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=False, direct=False)
     mock_storage.versions.tombstone.assert_not_awaited()
     getattr(mock_storage, objects).delete.assert_awaited_once_with(uid)
+
+
+async def test_demote_of_a_user_not_stored_keeps_no_links_waiting(manager, mock_storage):
+    uid = uuid.uuid4()
+    mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
+    mock_storage.users.delete.side_effect = EntityNotFound("user", str(uid))
+    await manager.handle_user_demote(_user_demote_event(uid))
+    mock_storage.pending_group_members.add.assert_not_awaited()
 
 
 # ── Envelope-free API ─────────────────────────────────────────────────────────
@@ -1951,6 +1950,7 @@ async def test_demote_returns_whether_the_object_was_removed(
     manager, mock_storage, method, make_event, objects, claimed
 ):
     uid = uuid.uuid4()
+    mock_storage.users.get.return_value = make_user(uid=uid)
     mock_storage.versions.claim.return_value = claimed
     assert await getattr(manager, method)(make_event(uid).new) is claimed
     assert getattr(mock_storage, objects).delete.await_count == int(claimed)
