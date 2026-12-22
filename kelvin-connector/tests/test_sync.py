@@ -1763,8 +1763,6 @@ async def test_handle_replace_deletes_old_and_modifies_new(
     objects = getattr(mock_storage, f"{kind}s")
     objects.get.side_effect = EntityNotFound(kind, str(_NEW_ID))
     await getattr(manager, f"handle_{kind}_replace")(delete, modify)
-    mock_storage.versions.tombstone.assert_awaited_once_with(_OLD_ID, _CSN)
-    mock_storage.versions.claim.assert_awaited_once_with(_NEW_ID, _CSN, create=True, direct=False)
     objects.delete.assert_called_once_with(_OLD_ID)
     assert objects.get.call_args.args == (_NEW_ID,)
 
@@ -1788,6 +1786,8 @@ async def test_handle_replace_applies_each_side_by_its_own_version(
     objects = getattr(mock_storage, f"{kind}s")
     objects.get.side_effect = EntityNotFound(kind, str(_NEW_ID))
     await getattr(manager, f"handle_{kind}_replace")(delete, modify)
+    mock_storage.versions.tombstone.assert_awaited_once_with(_OLD_ID, _CSN)
+    mock_storage.versions.claim.assert_awaited_once_with(_NEW_ID, _CSN, create=True, direct=False)
     assert objects.delete.await_count == int(tombstoned)
     assert bool(objects.get.await_count) == claimed
 
@@ -1885,24 +1885,6 @@ async def test_delete_handlers_skip_a_delete_whose_tombstone_is_not_stored(
     assert _storage_calls(mock_storage) == []
 
 
-@pytest.mark.parametrize(
-    "method,make_event,objects",
-    [
-        ("handle_user_demote", _user_demote_event, "users"),
-        ("handle_group_demote", _group_demote_event, "groups"),
-    ],
-)
-async def test_demote_removes_the_object_without_a_tombstone(
-    manager, mock_storage, method, make_event, objects
-):
-    uid = uuid.uuid4()
-    mock_storage.users.get.return_value = make_user(uid=uid)
-    await getattr(manager, method)(make_event(uid))
-    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=False, direct=False)
-    mock_storage.versions.tombstone.assert_not_awaited()
-    getattr(mock_storage, objects).delete.assert_awaited_once_with(uid)
-
-
 async def test_demote_of_a_user_not_stored_keeps_no_links_waiting(manager, mock_storage):
     uid = uuid.uuid4()
     mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
@@ -1914,35 +1896,26 @@ async def test_demote_of_a_user_not_stored_keeps_no_links_waiting(manager, mock_
 # ── Envelope-free API ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("create", [True, False])
+@pytest.mark.parametrize("kind", ["user", "group", "school"])
+@pytest.mark.parametrize("create,direct", [(True, False), (False, False), (False, True)])
 @pytest.mark.parametrize("claimed", [True, False])
-async def test_apply_user_returns_whether_the_state_was_stored(manager, mock_storage, create, claimed):
+async def test_apply_returns_whether_the_state_was_stored(
+    manager, mock_storage, kind, create, direct, claimed
+):
     uid = uuid.uuid4()
+    make_event = {
+        "user": _user_create_event,
+        "group": _group_create_event,
+        "school": _school_create_event,
+    }[kind]
+    objects = getattr(mock_storage, f"{kind}s")
     mock_storage.versions.claim.return_value = claimed
-    mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
+    objects.get.side_effect = EntityNotFound(kind, str(uid))
     mock_storage.schools.search.return_value = [make_school()]
-    assert await manager.apply_user(_user_create_event(uid).new, create=create) is claimed
-    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=create, direct=False)
-    assert mock_storage.users.create.await_count == int(claimed)
-
-
-async def test_apply_claims_a_state_written_through_kelvin_as_direct(manager, mock_storage):
-    uid = uuid.uuid4()
-    mock_storage.versions.claim.return_value = False
-    assert await manager.apply_user(_user_create_event(uid).new, create=False, direct=True) is False
-    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=False, direct=True)
-
-
-@pytest.mark.parametrize("create", [True, False])
-@pytest.mark.parametrize("claimed", [True, False])
-async def test_apply_group_returns_whether_the_state_was_stored(manager, mock_storage, create, claimed):
-    uid = uuid.uuid4()
-    mock_storage.versions.claim.return_value = claimed
-    mock_storage.groups.get.side_effect = EntityNotFound("group", str(uid))
-    mock_storage.schools.search.return_value = [make_school()]
-    assert await manager.apply_group(_group_create_event(uid).new, create=create) is claimed
-    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=create, direct=False)
-    assert mock_storage.groups.create.await_count == int(claimed)
+    apply = getattr(manager, f"apply_{kind}")
+    assert await apply(make_event(uid).new, create=create, direct=direct) is claimed
+    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=create, direct=direct)
+    assert objects.create.await_count == int(claimed)
 
 
 @pytest.mark.parametrize(
@@ -1953,25 +1926,16 @@ async def test_apply_group_returns_whether_the_state_was_stored(manager, mock_st
     ],
 )
 @pytest.mark.parametrize("claimed", [True, False])
-async def test_demote_returns_whether_the_object_was_removed(
+async def test_demote_removes_the_object_without_a_tombstone(
     manager, mock_storage, method, make_event, objects, claimed
 ):
     uid = uuid.uuid4()
     mock_storage.users.get.return_value = make_user(uid=uid)
     mock_storage.versions.claim.return_value = claimed
     assert await getattr(manager, method)(make_event(uid).new) is claimed
+    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=False, direct=False)
+    mock_storage.versions.tombstone.assert_not_awaited()
     assert getattr(mock_storage, objects).delete.await_count == int(claimed)
-
-
-@pytest.mark.parametrize("create", [True, False])
-@pytest.mark.parametrize("claimed", [True, False])
-async def test_apply_school_returns_whether_the_state_was_stored(manager, mock_storage, create, claimed):
-    uid = uuid.uuid4()
-    mock_storage.versions.claim.return_value = claimed
-    mock_storage.schools.get.side_effect = EntityNotFound("school", str(uid))
-    assert await manager.apply_school(_school_create_event(uid).new, create=create) is claimed
-    mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=create, direct=False)
-    assert mock_storage.schools.create.await_count == int(claimed)
 
 
 @pytest.mark.parametrize(
