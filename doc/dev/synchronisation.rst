@@ -115,9 +115,11 @@ Nubus interfaces
 The subscription itself is created out-of-band (not by the connector process) by
 ``appcenter/includes/setup-provisioning-subscription.sh``, which registers the
 ``kelvin-connector`` subscription on the Primary. The topics are subscribed in a
-deliberate order — ``container/ou``, then ``groups/group``, then ``users/user``
-— so that schools exist before the groups and users that reference them, with
-``request_prefill`` enabled to seed the Kelvin DB with the current state.
+deliberate order — ``container/ou``, then ``users/user``, then ``groups/group``
+— with ``request_prefill`` enabled to seed the Kelvin DB with the current state.
+The prefill sends the topics in this order.
+Schools exist before the users and groups that reference them,
+and users exist before the groups that list them as members (see ``Group memberships`` below).
 
 .. note::
 
@@ -213,6 +215,7 @@ Two details worth knowing:
   resolved through a persisted **DN → public_id mapping**. An unresolved
   reference is *skipped with a log line*, not treated as an error — the link is
   established when the referenced object's own event arrives.
+  Group members are the exception, see ``Group memberships`` below.
 
 Conflict handling
 -----------------
@@ -262,6 +265,30 @@ and skips the event with a log line if the claim fails:
    so it only replaces rows whose stored version is older.
    To rewrite rows that already have the current version, empty the ``object_version`` table first,
    as the administrator documentation describes for synchronizing all objects again.
+
+Group memberships
+^^^^^^^^^^^^^^^^^
+
+A membership is a link between a group and the user's ``school_membership`` for the group's school.
+Only group events set these links, from the group's ``users``.
+A user event keeps the stored links and ignores the user's ``groups``.
+A membership change in LDAP changes the group's ``entryCSN`` but not the user's,
+so a user event can be newer than the user's stored version and still carry older memberships,
+for example after Kelvin wrote the group directly.
+
+A group can list a member that has no ``school_membership`` for the group's school yet.
+This happens when the listener falls behind and sends a class with its final members before their users,
+or when a user is added to the school later.
+The group event stores such a member in the ``pending_group_member`` table, by DN.
+When the user gets the membership, its event links the group and deletes the row.
+Each group event replaces the group's waiting members,
+so the group's newest state alone decides its links and its waiting members.
+When a user loses a school, its ``school_membership`` and the links to that school's groups are deleted.
+
+A v2 user write therefore stores more than the user:
+it compares the user's stored links with the user's ``groups`` in UDM after the write,
+then fetches each class and workgroup the user joined or left from UDM and stores it through the version guard.
+It logs the number of these groups and the time they took (``groups_written``, ``groups_ms``).
 
 .. _deletes-after-a-kelvin-write:
 
