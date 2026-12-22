@@ -34,14 +34,16 @@ EOF
     local subscription_password
     subscription_password=$(openssl rand -hex 32)
     local data
-    # Order of realms_topics is important, this ensures we get ou's first
+    # The prefill sends the topics in this order. Schools come first, because
+    # users and groups need them. Users come before groups, so that a group
+    # can link its members right away instead of storing them as waiting.
     data="$(cat <<EOF
 {
   "name": "$subscription_name",
   "realms_topics": [
     {"realm": "udm", "topic": "container/ou"},
-    {"realm": "udm", "topic": "groups/group"},
-    {"realm": "udm", "topic": "users/user"}
+    {"realm": "udm", "topic": "users/user"},
+    {"realm": "udm", "topic": "groups/group"}
   ],
   "request_prefill": true,
   "password": "${subscription_password}"

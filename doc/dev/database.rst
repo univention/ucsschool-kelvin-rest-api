@@ -158,6 +158,15 @@ Tables
    delivered by an event; deletes are compared with it, because a write through
    the Kelvin API can store a newer version than the delete event knows.
 
+**Pending group members**
+   ``pending_group_member`` holds the members a group lists
+   that have no membership in the group's school yet, by ``group_public_id`` and ``member_dn``.
+   Only group events link members, and a member is linked through its ``school_membership``,
+   which only the user's own events create.
+   The row waits until the user gets that membership, and is then replaced by the link.
+   It is keyed by DN, because the user may not be in the DN mapping yet.
+   Rows cascade with their group.
+
 .. note::
 
    The ``UserUDMProperties`` / ``GroupUDMProperties`` / ``SchoolUDMProperties``
