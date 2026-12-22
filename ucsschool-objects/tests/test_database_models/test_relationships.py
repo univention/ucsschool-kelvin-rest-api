@@ -64,22 +64,6 @@ async def test_foreign_key_nullable(
 
 
 @pytest.mark.parametrize(
-    "model_factory,relation_name",
-    [
-        ("group_factory", "school"),
-    ],
-    indirect=["model_factory"],
-)
-async def test_foreign_key_prevents_deletion(
-    db_session: AsyncSession, model_factory: ModelFactory, relation_name: str
-) -> None:
-    instance = await model_factory()
-    await db_session.delete(getattr(instance, relation_name))
-    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"):
-        await db_session.flush()
-
-
-@pytest.mark.parametrize(
     "model_factory,model_factory2,relation_name",
     [
         ("school_membership_factory", "group_factory", "members"),

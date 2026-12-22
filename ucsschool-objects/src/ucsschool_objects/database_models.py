@@ -159,7 +159,7 @@ class Group(Base):
 
     roles: Mapped[list["Role"]] = relationship("Role", secondary="group_role_association", lazy="raise")
 
-    school_id: Mapped[int] = mapped_column(ForeignKey("school.id", ondelete="NO ACTION"), nullable=False)
+    school_id: Mapped[int] = mapped_column(ForeignKey("school.id", ondelete="CASCADE"), nullable=False)
     school: Mapped["School"] = relationship("School", lazy="selectin")
 
     members: Mapped[list["SchoolMembership"]] = relationship(
