@@ -290,7 +290,9 @@ each takes a PostgreSQL advisory lock per member, by DN and by identifier, befor
 a user event for the user, a group event for every member it lists, links or has waiting,
 and an event that replaces an object for the members of both objects at once.
 The members share 1024 locks, so that a large group can't fill PostgreSQL's lock table.
-When a user loses a school, its ``school_membership`` and the links to that school's groups are deleted.
+When a user loses a school, its ``school_membership`` and the links to that school's groups are deleted,
+and the user waits in these groups again, as their members in LDAP still list it
+and change nothing when the user gets the school back.
 
 A v2 user write therefore stores more than the user:
 it compares the user's stored links with the user's ``groups`` in UDM after the write,

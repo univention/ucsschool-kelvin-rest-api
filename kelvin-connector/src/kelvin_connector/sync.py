@@ -771,7 +771,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
             await mapper.set_mapping(ObjectType.USER, payload.dn, public_id)
             logger.info("User {!r} created (public_id={})", user_props.username, public_id)
-            await self._link_waiting_groups(payload.dn, waiting, school_memberships, storage)
+            await self._update_waiting_groups(payload.dn, groups, waiting, school_memberships, storage)
         else:
             logger.info(
                 "User {!r} already exists on create event, updating (public_id={})",
@@ -798,7 +798,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                     user_props.username,
                     public_id,
                 )
-            await self._link_waiting_groups(payload.dn, waiting, school_memberships, storage)
+            await self._update_waiting_groups(payload.dn, groups, waiting, school_memberships, storage)
 
     async def _handle_user_modify(
         self, payload: UserPayload, storage: KelvinStorageSession, mapper: DNIDMapper
@@ -874,7 +874,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 user_props.username,
                 public_id,
             )
-        await self._link_waiting_groups(payload.dn, waiting, school_memberships, storage)
+        await self._update_waiting_groups(payload.dn, groups, waiting, school_memberships, storage)
 
     async def _membership_groups(
         self, dn: str, current_user: User | None, storage: KelvinStorageSession
@@ -907,21 +907,31 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         )
         return groups, {group for group in groups if group.public_id in waiting_ids}
 
-    async def _link_waiting_groups(
+    async def _update_waiting_groups(
         self,
         dn: str,
+        groups: set[Group],
         waiting: set[Group],
         school_memberships: dict[UUID, SchoolMembership],
         storage: KelvinStorageSession,
     ) -> None:
-        linked = set()
-        for group in waiting:
+        linked: set[UUID] = set()
+        unlinked: set[UUID] = set()
+        for group in groups:
             assert not isinstance(group.school, UnloadedType)
             if group.school.public_id in school_memberships:
-                linked.add(cast(UUID, group.public_id))
+                if group in waiting:
+                    linked.add(cast(UUID, group.public_id))
+            elif group not in waiting:
+                unlinked.add(cast(UUID, group.public_id))
         if linked:
             await storage.pending_group_members.remove(dn, linked)
             logger.info("Linked {!r} to {} group(s) that waited for it", dn, len(linked))
+        if unlinked:
+            # The user lost the groups' school, but the groups still list it
+            # and send no event when it gets the school back.
+            await storage.pending_group_members.add(dn, unlinked)
+            logger.info("{!r} waits for its school again in {} group(s)", dn, len(unlinked))
 
     def _apply_user_changes(
         self,
