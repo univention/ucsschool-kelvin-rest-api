@@ -283,6 +283,13 @@ The group event stores such a member in the ``pending_group_member`` table, by D
 When the user gets the membership, its event links the group and deletes the row.
 Each group event replaces the group's waiting members,
 so the group's newest state alone decides its links and its waiting members.
+A group event reads its members' school memberships and writes its waiting members,
+while a user event writes the user's memberships and reads the groups waiting for it.
+So that neither misses the other's write when both run at once, for example the connector and a v2 write,
+each takes a PostgreSQL advisory lock per member, by DN and by identifier, before it reads:
+a user event for the user, a group event for every member it lists, links or has waiting,
+and an event that replaces an object for the members of both objects at once.
+The members share 1024 locks, so that a large group can't fill PostgreSQL's lock table.
 When a user loses a school, its ``school_membership`` and the links to that school's groups are deleted.
 
 A v2 user write therefore stores more than the user:

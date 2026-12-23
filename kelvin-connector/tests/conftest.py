@@ -96,6 +96,8 @@ def mock_storage():
     s.pending_group_members.groups_waiting_for = AsyncMock(return_value=set())
     s.pending_group_members.remove = AsyncMock()
     s.pending_group_members.add = AsyncMock()
+    s.pending_group_members.members_waiting_in = AsyncMock(return_value=set())
+    s.pending_group_members.lock = AsyncMock()
     return s
 
 
