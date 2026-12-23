@@ -1190,6 +1190,32 @@ async def test_user_events_do_not_change_the_links_of_a_group(
     assert await _linked_dns(handler, _GROUP_ID) == set()
 
 
+async def test_a_user_that_loses_the_groups_school_waits_for_it_again(
+    users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
+) -> None:
+    handler, _ = users
+    other_school = _school_payload()
+    other_school["dn"] = "ou=otherschool,dc=test"
+    other_school["properties"] |= {"name": "otherschool", "displayName": "otherschool Display"}
+    await handler.handle_event(_school_event(None, other_school))
+    in_both_schools = {
+        "school": ["testschool", "otherschool"],
+        "ucsschoolRole": ["student:school:testschool", "student:school:otherschool"],
+    }
+    in_other_school = {"school": ["otherschool"], "ucsschoolRole": ["student:school:otherschool"]}
+    await handler.handle_event(_user_event(None, _student_at(1, **in_both_schools)))
+    await handler.handle_event(_group_event(None, _group_at(2, [_STUDENT_DN])))
+    assert await _linked_dns(handler, _GROUP_ID) == {_STUDENT_DN}
+
+    await handler.handle_event(_user_event(_student_at(1), _student_at(3, **in_other_school)))
+    assert await _linked_dns(handler, _GROUP_ID) == set()
+    assert await _waiting_dns(sqlite_engine) == {_STUDENT_DN}
+
+    await handler.handle_event(_user_event(_student_at(3), _student_at(4, **in_both_schools)))
+    assert await _linked_dns(handler, _GROUP_ID) == {_STUDENT_DN}
+    assert await _waiting_dns(sqlite_engine) == set()
+
+
 async def test_a_member_waits_until_its_user_has_the_groups_school(
     users: tuple[KelvinConnectorEventHandler, Lastnames], sqlite_engine
 ) -> None:
