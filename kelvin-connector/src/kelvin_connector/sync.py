@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, cast, final
 from uuid import UUID
 
@@ -67,6 +67,7 @@ from kelvin_connector.ports import DNIDMapperFactory, SynchronizationManagerProt
 DEFAULT_NUBUS_SOURCE_UID = "nubus"
 
 _NAME_ONLY = LoadSpec.from_attributes("name")
+_MEMBERS_ONLY = LoadSpec.from_attributes("members")
 
 # Replace reference collections atomically instead of diffing them
 # element-wise: element-wise diffs can produce operations inside the
@@ -134,6 +135,16 @@ _UNSYNCABLE_GROUP_CN_PREFIXES = (
     "sorgeberechtigte-",
     "mitarbeiter-",
 )
+
+
+async def _lock_members(
+    storage: KelvinStorageSession, dns: Iterable[str], public_ids: Iterable[UUID]
+) -> None:
+    # A group's members follow from its users' school memberships, and a user
+    # links the groups waiting for it: each reads what the other writes.
+    await storage.pending_group_members.lock(
+        {dn.lower() for dn in dns} | {str(public_id) for public_id in public_ids}
+    )
 
 
 def _user_keys(props: UserProperties) -> tuple[Filter | And, ...]:
@@ -588,6 +599,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         async with self.storage_factory.transaction_scope() as storage:
             if not await self._claim(storage, "user", props.username, props, create=False):
                 return False
+            await _lock_members(storage, [payload.dn], [public_id])
             await self._keep_links_waiting(payload.dn, public_id, storage)
             await self._remove(storage.users, "user", props.username, public_id)
             return True
@@ -663,9 +675,19 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         old = delete.old.properties
         new = modify.new.properties
         async with self.storage_factory.transaction_scope() as storage:
-            await self._delete(storage, storage.users, "user", old.username, old)
+            deleted = await self._tombstone(storage, "user", old.username, old)
             # The new identifier is a new object, possibly one restored from the recycle bin.
-            if await self._claim(storage, "user", new.username, new, create=True):
+            claimed = await self._claim(storage, "user", new.username, new, create=True)
+            # Both users' locks in one go before the delete writes: locking
+            # more after holding some could deadlock with a group event.
+            await _lock_members(
+                storage,
+                [delete.old.dn, modify.new.dn],
+                [old.univentionObjectIdentifier, new.univentionObjectIdentifier],
+            )
+            if deleted:
+                await self._remove(storage.users, "user", old.username, old.univentionObjectIdentifier)
+            if claimed:
                 await self._handle_user_modify(modify.new, storage, self._mapper_factory(storage))
 
     @override
@@ -676,6 +698,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         self, payload: UserPayload, storage: KelvinStorageSession, mapper: DNIDMapper
     ) -> None:
         user_props = payload.properties
+        await _lock_members(storage, [payload.dn], [user_props.univentionObjectIdentifier])
         logger.debug("User {!r} has school property: {!r}", user_props.username, user_props.school)
         if user_props.school:
             schools = list(
@@ -783,6 +806,7 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         user_props = payload.properties
         public_id = user_props.univentionObjectIdentifier
         logger.debug("Updating user {!r} (public_id={})", user_props.username, public_id)
+        await _lock_members(storage, [payload.dn], [public_id])
         try:
             current_user = await storage.users.get(public_id, load=LoadSpec.from_model(User))
         except EntityNotFound:
@@ -980,9 +1004,21 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         old = delete.old.properties
         new = modify.new.properties
         async with self.storage_factory.transaction_scope() as storage:
-            await self._delete(storage, storage.groups, "group", old.name, old)
-            if await self._claim(storage, "group", new.name, new, create=True):
-                await self._handle_group_modify(modify.new, storage, self._mapper_factory(storage))
+            deleted = await self._tombstone(storage, "group", old.name, old)
+            claimed = await self._claim(storage, "group", new.name, new, create=True)
+            mapper = self._mapper_factory(storage)
+            # Both groups' members in one go, as in handle_user_replace.
+            old_dns, old_ids = await self._group_members(
+                storage, mapper, old.univentionObjectIdentifier, []
+            )
+            new_dns, new_ids = await self._group_members(
+                storage, mapper, new.univentionObjectIdentifier, new.users
+            )
+            await _lock_members(storage, [*old_dns, *new_dns], old_ids | new_ids)
+            if deleted:
+                await self._remove(storage.groups, "group", old.name, old.univentionObjectIdentifier)
+            if claimed:
+                await self._handle_group_modify(modify.new, storage, mapper)
 
     @override
     async def handle_group_demote(self, event: GroupDemoteEvent) -> None:
@@ -1013,6 +1049,10 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             )
             return
         school = found_schools[0]
+        public_id = group_props.univentionObjectIdentifier
+        current_group = await self._lock_members_and_get_group(
+            storage, mapper, public_id, group_props.users
+        )
 
         allowed_email_senders_users = await self._fetch_users_by_dns(
             group_props.allowedEmailUsers, "Email sender user", mapper, storage
@@ -1026,13 +1066,10 @@ class SynchronizationManager(SynchronizationManagerProtocol):
             group_props.guardianMemberRoles, storage
         )
 
-        public_id = group_props.univentionObjectIdentifier
         await self._remove_key_holders(
             storage.groups, "group", group_name, public_id, _group_keys(group_props)
         )
-        try:
-            current_group = await storage.groups.get(public_id, load=LoadSpec.from_model(Group))
-        except EntityNotFound:
+        if current_group is None:
             logger.debug("Creating group {!r} (public_id={})", group_props.name, public_id)
             await storage.groups.create(
                 Group(
@@ -1107,9 +1144,10 @@ class SynchronizationManager(SynchronizationManagerProtocol):
         group_props = payload.properties
         public_id = group_props.univentionObjectIdentifier
         logger.debug("Updating group {!r} (public_id={})", group_props.name, public_id)
-        try:
-            current_group = await storage.groups.get(public_id, load=LoadSpec.from_model(Group))
-        except EntityNotFound:
+        current_group = await self._lock_members_and_get_group(
+            storage, mapper, public_id, group_props.users
+        )
+        if current_group is None:
             # The group's create event was lost or dropped — the modify event
             # carries the full desired state, so repair the gap by creating.
             logger.warning(
@@ -1192,6 +1230,34 @@ class SynchronizationManager(SynchronizationManagerProtocol):
                 "No changes for group {!r} (public_id={}), skipping modify", group_props.name, public_id
             )
         await storage.pending_group_members.replace(public_id, waiting)
+
+    async def _lock_members_and_get_group(
+        self, storage: KelvinStorageSession, mapper: DNIDMapper, public_id: UUID, member_dns: list[str]
+    ) -> Group | None:
+        dns, public_ids = await self._group_members(storage, mapper, public_id, member_dns)
+        await _lock_members(storage, dns, public_ids)
+        try:
+            return await storage.groups.get(public_id, load=LoadSpec.from_model(Group))
+        except EntityNotFound:
+            return None
+
+    async def _group_members(
+        self, storage: KelvinStorageSession, mapper: DNIDMapper, public_id: UUID, member_dns: list[str]
+    ) -> tuple[list[str], set[UUID]]:
+        # Every member the group lists, links or has waiting: only their user
+        # events can change these while the group's version is claimed. A
+        # member DN also counts by its user's identifier, as the user's own
+        # event may already run under a new DN.
+        try:
+            linked = await storage.groups.get(public_id, load=_MEMBERS_ONLY)
+        except EntityNotFound:
+            public_ids: set[UUID] = set()
+        else:
+            public_ids = {cast(UUID, member.public_id) for member in linked.members}
+        dns = [*member_dns, *await storage.pending_group_members.members_waiting_in(public_id)]
+        if dns:
+            public_ids.update((await mapper.dns_to_public_ids(ObjectType.USER, dns)).values())
+        return dns, public_ids
 
     def _apply_group_changes(
         self,

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from conftest import make_group, make_role, make_school, make_user
@@ -1785,11 +1785,13 @@ async def test_handle_replace_applies_each_side_by_its_own_version(
     mock_storage.versions.claim.return_value = claimed
     objects = getattr(mock_storage, f"{kind}s")
     objects.get.side_effect = EntityNotFound(kind, str(_NEW_ID))
+    modify_handler = AsyncMock()
+    setattr(manager, f"_handle_{kind}_modify", modify_handler)
     await getattr(manager, f"handle_{kind}_replace")(delete, modify)
     mock_storage.versions.tombstone.assert_awaited_once_with(_OLD_ID, _CSN)
     mock_storage.versions.claim.assert_awaited_once_with(_NEW_ID, _CSN, create=True, direct=False)
     assert objects.delete.await_count == int(tombstoned)
-    assert bool(objects.get.await_count) == claimed
+    assert modify_handler.await_count == int(claimed)
 
 
 async def test_handle_user_delete_ignores_not_found(manager, mock_storage, mock_mapper):
@@ -1893,6 +1895,72 @@ async def test_demote_of_a_user_not_stored_keeps_no_links_waiting(manager, mock_
     mock_storage.pending_group_members.add.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "method,make_event",
+    [
+        ("handle_user_create", _user_create_event),
+        ("handle_user_modify", _user_modify_event),
+        ("handle_user_demote", _user_demote_event),
+    ],
+)
+async def test_a_user_event_locks_the_user_before_reading_it(manager, mock_storage, method, make_event):
+    uid = uuid.uuid4()
+    event = make_event(uid)
+    mock_storage.users.get.side_effect = EntityNotFound("user", str(uid))
+    reads_before_lock = []
+    mock_storage.pending_group_members.lock.side_effect = lambda members: reads_before_lock.append(
+        mock_storage.users.get.await_count
+    )
+
+    await getattr(manager, method)(event)
+
+    assert reads_before_lock[0] == 0
+    mock_storage.pending_group_members.lock.assert_awaited_with({event.new.dn.lower(), str(uid)})
+
+
+@pytest.mark.parametrize(
+    "method,make_event",
+    [("handle_group_create", _group_create_event), ("handle_group_modify", _group_modify_event)],
+)
+async def test_a_group_event_locks_its_listed_linked_and_waiting_members(
+    manager, mock_storage, mock_mapper, method, make_event
+):
+    uid = uuid.uuid4()
+    school = make_school("testschool")
+    linked = make_user(uid=uuid.uuid4())
+    current_group = make_group("testschool-group", school, uid=uid)
+    current_group.members = {linked}
+    mock_storage.groups.get.return_value = current_group
+    mock_storage.schools.search.return_value = [school]
+    mock_storage.pending_group_members.members_waiting_in.return_value = {"uid=Waiting,dc=test"}
+    listed_id = uuid.uuid4()
+    mock_mapper.dns_to_public_ids.return_value = {"uid=Listed,dc=test": listed_id}
+
+    def lock(members):
+        # The group read after the lock is the baseline the change is computed against.
+        assert mock_storage.groups.get.await_count == 1
+        mock_storage.users.search.assert_not_awaited()
+
+    mock_storage.pending_group_members.lock.side_effect = lock
+    await getattr(manager, method)(make_event(uid, extra_props={"users": ["uid=Listed,dc=test"]}))
+
+    mock_storage.pending_group_members.lock.assert_awaited_once_with(
+        {"uid=listed,dc=test", "uid=waiting,dc=test", str(linked.public_id), str(listed_id)}
+    )
+    assert mock_storage.groups.get.await_count == 2
+
+
+async def test_a_new_group_locks_its_listed_members(manager, mock_storage):
+    uid = uuid.uuid4()
+    mock_storage.groups.get.side_effect = EntityNotFound("group", str(uid))
+    mock_storage.schools.search.return_value = [make_school("testschool")]
+
+    await manager.handle_group_create(_group_create_event(uid, extra_props={"users": ["uid=a,dc=test"]}))
+
+    mock_storage.pending_group_members.lock.assert_awaited_once_with({"uid=a,dc=test"})
+    mock_storage.groups.create.assert_awaited_once()
+
+
 # ── Envelope-free API ─────────────────────────────────────────────────────────
 
 
@@ -1936,6 +2004,60 @@ async def test_demote_removes_the_object_without_a_tombstone(
     mock_storage.versions.claim.assert_awaited_once_with(uid, _CSN, create=False, direct=False)
     mock_storage.versions.tombstone.assert_not_awaited()
     assert getattr(mock_storage, objects).delete.await_count == int(claimed)
+
+
+async def test_replacing_a_user_locks_both_users_before_deleting_the_old_one(manager, mock_storage):
+    old_id, new_id = uuid.uuid4(), uuid.uuid4()
+    mock_storage.users.get.side_effect = EntityNotFound("user", str(new_id))
+    deletes_before_lock = []
+    mock_storage.pending_group_members.lock.side_effect = lambda members: deletes_before_lock.append(
+        mock_storage.users.delete.await_count
+    )
+    delete = _user_delete_event(old_id)
+    modify = _user_modify_event(new_id, dn="uid=New,cn=users,dc=test")
+
+    await manager.handle_user_replace(delete, modify)
+
+    assert deletes_before_lock[0] == 0
+    first_lock = mock_storage.pending_group_members.lock.await_args_list[0]
+    assert first_lock.args[0] == {
+        "uid=testuser,cn=users,dc=test",
+        "uid=new,cn=users,dc=test",
+        str(old_id),
+        str(new_id),
+    }
+    mock_storage.users.delete.assert_awaited_once_with(old_id)
+
+
+async def test_replacing_a_group_locks_the_members_of_both_groups_before_deleting_the_old_one(
+    manager, mock_storage
+):
+    old_id, new_id = uuid.uuid4(), uuid.uuid4()
+    school = make_school("testschool")
+    old_member = make_user(uid=uuid.uuid4())
+    old_group = make_group("testschool-group", school, uid=old_id)
+    old_group.members = {old_member}
+
+    async def get(public_id, load=None):
+        if public_id == old_id:
+            return old_group
+        raise EntityNotFound("group", str(public_id))
+
+    mock_storage.groups.get.side_effect = get
+    mock_storage.schools.search.return_value = [school]
+    deletes_before_lock = []
+    mock_storage.pending_group_members.lock.side_effect = lambda members: deletes_before_lock.append(
+        mock_storage.groups.delete.await_count
+    )
+    modify = _group_modify_event(new_id, extra_props={"users": ["uid=a,dc=test"]})
+
+    await manager.handle_group_replace(_group_delete_event(old_id), modify)
+
+    assert deletes_before_lock[0] == 0
+    first_lock = mock_storage.pending_group_members.lock.await_args_list[0]
+    assert first_lock.args[0] == {"uid=a,dc=test", str(old_member.public_id)}
+    mock_storage.groups.delete.assert_awaited_once_with(old_id)
+    mock_storage.groups.create.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
