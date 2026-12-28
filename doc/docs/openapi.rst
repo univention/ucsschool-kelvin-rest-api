@@ -29,8 +29,9 @@ The OpenAPI specifications can be downloaded at:
 .. note::
   Version 2 of the Kelvin API behaves the same as version 1,
   with the exception that no hooks are executed on ``GET`` requests.
-  This is because version 2 reads data from a separate database,
-  which is provisioned asynchronously.
+  This is because version 2 reads data from a separate database.
+  Changes made outside version 2 reach this database with a short delay,
+  see :ref:`Read your own writes and eventual consistency <overview-v2-consistency>`.
 
 The service also provides versioned aliases that are used by the combined Swagger page:
 

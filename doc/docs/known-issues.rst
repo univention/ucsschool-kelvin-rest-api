@@ -86,6 +86,19 @@ can therefore appear in different results of the two endpoints,
 see :ref:`searching by role <users-search-roles>`.
 
 
+``v2`` can keep returning an object that was deleted right after its creation
+-----------------------------------------------------------------------------
+If an object is created with the version 2 API
+and deleted outside of the Kelvin REST API within moments, for example in the UMC or with UDM,
+the version 2 API can keep returning it.
+This happens only if the object is deleted before the UCS domain has processed its creation,
+because the Kelvin connector then isn't notified about the object at all.
+Objects deleted with the version 2 API aren't affected.
+
+To remove such objects, empty the version 2 database and synchronize all objects again
+as described in :ref:`configuration-provisioning-empty-database`.
+
+
 Kelvin connector log level cannot be adjusted
 ---------------------------------------------
 The log level of the Kelvin connector, which keeps the version 2 database in sync, cannot

@@ -42,6 +42,15 @@ and values of these variables that are set inside the container with ``ucr set``
 
    Update the UCS host to at least UCS ``5.2-8`` before installing or upgrading the app.
 
+* Improved (version 2 API only): A client that reads an object right after writing it gets the state it has written.
+  The Kelvin REST API stores the result of a ``POST``, ``PUT``, ``PATCH``, or ``DELETE`` request in the Kelvin DB before it answers,
+  including the classes and workgroups that a user joined or left with the request.
+  Before, it took a moment until the version 2 API returned the change.
+  Changes made outside the version 2 API still arrive with this delay, see :ref:`Read your own writes and eventual consistency <overview-v2-consistency>`.
+  Each write request takes longer, because the object is read from UDM again and stored:
+  about 15 to 115 milliseconds on a small test system without load,
+  and more if a user joins or leaves several or large groups.
+  The log contains the duration of both parts for each write request as ``udm_write_ms`` and ``direct_write_ms`` (Issue #299).
 * Changed: The UCS host must be updated to at least UCS ``5.2-8``.
   The Kelvin Connector applies the changes of an object in the order of the object's ``entryCSN``,
   which the Provisioning Service sends in its events from this version on.

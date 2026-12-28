@@ -32,6 +32,9 @@ Why is there a Kelvin Connector?
 The connector closes this loop by consuming a stream of LDAP change events
 from the Provisioning API and applying them to the Kelvin database.
 
+A v2 write doesn't wait for its event: the API stores the result itself, see :ref:`direct-write`.
+The event still arrives and is the fallback if that fails.
+
 
 Components involved
 -------------------
@@ -55,6 +58,14 @@ Components involved
        Connector->>Provisioning: pull next event
        Connector->>KelvinDB: upsert/delete<br>if valid event
        Connector->>Provisioning: acknowledge event
+
+       Note over Client,KelvinDB: v2 write path
+       Client->>KelvinAPI: POST/PUT/PATCH/DELETE /v2/...
+       KelvinAPI->>UDM: write request
+       UDM->>LDAP: persist
+       KelvinAPI->>UDM: read the written object
+       KelvinAPI->>KelvinDB: upsert/delete<br>if newer than stored
+       KelvinAPI-->>Client: 200 OK / 201 Created / 204 No Content
 
        Note over Client,KelvinDB: v2 read path
        Client->>KelvinAPI: GET /v2/...
@@ -298,6 +309,37 @@ A v2 user write therefore stores more than the user:
 it compares the user's stored links with the user's ``groups`` in UDM after the write,
 then fetches each class and workgroup the user joined or left from UDM and stores it through the version guard.
 It logs the number of these groups and the time they took (``groups_written``, ``groups_ms``).
+
+.. _direct-write:
+
+Direct write of the v2 API
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+After a v2 write, ``DirectWriter`` (``kelvin-api/ucsschool/kelvin/direct_write.py``) reads the object from UDM again
+and stores it with the connector's ``SynchronizationManager``, so both paths share the mapping and the version guard.
+UDM returns neither the new state nor the ``entryCSN`` in its write response, so the additional read can't be avoided.
+It searches by ``univentionObjectIdentifier``, as the DN may have changed by a concurrent rename.
+Only an object the Kelvin DB doesn't hold yet is read by DN.
+
+A failure is logged as a warning and doesn't fail the request, because LDAP has the change already.
+The object's event then updates the Kelvin DB.
+
+Each write logs its result and two durations, also as structured fields:
+
+* ``udm_write_ms``: the part that v1 has as well
+* ``direct_write_ms``: what the direct write adds, including ``groups_ms`` for the groups of a user
+
+.. code-block:: text
+
+   user create: direct write stored, udm_write_ms=454.3 direct_write_ms=43.6
+
+The result is one of:
+
+* ``stored``
+* ``already stored``: the event was faster
+* ``removed``: the object was deleted, by this request or by someone else in the meantime
+* ``skipped``: there was nothing to store or remove
+* ``failed``
 
 .. _deletes-after-a-kelvin-write:
 

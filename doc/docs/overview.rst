@@ -48,8 +48,9 @@ The version 1 API described above reads every request live from LDAP through the
 API. The **version 2** API works differently: read and search requests (``GET``, ``HEAD``)
 are served from a PostgreSQL-backed cache instead of querying LDAP directly. This improves
 performance for read-heavy workloads, at the cost of new infrastructure and eventual
-consistency. Write requests (``POST``, ``PUT``, ``PATCH``, ``DELETE``) still go through the
-UDM REST API just like in version 1.
+consistency for changes made outside the version 2 API.
+Write requests (``POST``, ``PUT``, ``PATCH``, ``DELETE``) still go through the
+UDM REST API just like in version 1. Their result is then stored in the cache as well.
 
 Two additional components participate in the version 2 API:
 
@@ -66,9 +67,29 @@ Two additional components participate in the version 2 API:
    Consequently, for the version 2 API to work on a Backup Directory Node, Kelvin must
    also be installed on the Primary Directory Node.
 
-**Eventual consistency:** because reads are served from the Kelvin DB and writes go through
-UDM, reads in version 2 are eventually consistent. After a write it can take a moment
-(usually in the range of 1 to 2 seconds) for the cache to reflect the change.
+.. _overview-v2-consistency:
+
+**Read your own writes:** a write request to the version 2 API stores its result in the Kelvin DB before it answers.
+A client that reads an object right after writing it gets the state it has written.
+This includes the classes and workgroups that a user joined or left with the request.
+Each write request takes a bit longer than in version 1,
+because the Kelvin REST API reads the object from UDM again and stores it.
+
+**Eventual consistency:** all other changes reach the Kelvin DB through the Kelvin connector.
+It can take a moment, usually 1 to 2 seconds, until the version 2 API returns them.
+This applies to:
+
+* changes made outside the version 2 API,
+  for example with the version 1 API, in the UMC, with an import, or with UDM
+* changes that UDM hooks make to other objects during a write request
+* the educational and administrative servers of a school that was just created
+* the result of a write request that the Kelvin REST API couldn't store in the Kelvin DB.
+  The request still succeeds, because the change is saved in LDAP,
+  and the Kelvin REST API logs a warning.
+
+.. versionchanged:: 6.0.0
+
+   The version 2 API returns the result of its own write requests right away.
 
 .. _`Python client`: https://kelvin-rest-api-client.readthedocs.io/en/latest/
 .. _`Open Policy Agent`: https://www.openpolicyagent.org/
