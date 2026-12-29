@@ -49,6 +49,18 @@ adjust_kelvin_posgresql_db_settings() {
 %EOF
 }
 
+# The connector container runs as the CCF image's user, distroless' `nonroot`
+# (uid 65532), and reads the Kelvin DB secret. Owning the file, it can read
+# it whatever mode the App Center writes it with (a changed password setting).
+KELVIN_CONNECTOR_UID=65532
+
+set_kelvin_db_secret_permissions() {
+    local secret=/etc/ucsschool/kelvin/postgresql-kelvin.secret
+    [ -e "$secret" ] || return 0
+    chown "$KELVIN_CONNECTOR_UID:DC Backup Hosts" "$secret"
+    chmod 640 "$secret"
+}
+
 install_kelvin_postgresql_db() {
 
     # Secret for local postgres database
@@ -67,8 +79,7 @@ install_kelvin_postgresql_db() {
     db_password_file="${opts[3]}"
 
     # Secret for either local or remote database
-    chmod 640 "/etc/ucsschool/kelvin/postgresql-kelvin.secret"
-    chgrp "DC Backup Hosts" "/etc/ucsschool/kelvin/postgresql-kelvin.secret"
+    set_kelvin_db_secret_permissions
 
     univention-scp /etc/machine.secret "$(hostname)"\$@"$(dig +short $db_password_host)":"$db_password_file" "$db_password_file"
 
@@ -158,5 +169,6 @@ case "$action" in
     ;;
   settings)
     adjust_kelvin_posgresql_db_settings
+    set_kelvin_db_secret_permissions
     ;;
 esac
