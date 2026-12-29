@@ -4,7 +4,7 @@
 # The CCF image the Kelvin connector is built on (target connector-prod); a
 # global ARG, as it names a FROM image and fills the base.name label. Keep the
 # version in sync with the `ccf` package in kelvin-connector/pyproject.toml.
-ARG CCF_BASE_IMAGE=gitregistry.knut.univention.de/dwiesent/common-connector-framework/ccf-python-postgres:0.1.2
+ARG CCF_BASE_IMAGE=gitregistry.knut.univention.de/dwiesent/common-connector-framework/ccf-python:0.2.1
 
 FROM gitregistry.knut.univention.de/univention/dev/projects/ucs-base-image/ucs-base-python-527:0.24.4@sha256:ce6f7576cd5dd832b3be89ac83e83b9624ca9ea3560f6158bb8c4189c3409660 AS base
 

@@ -339,11 +339,11 @@ wheels = [
 
 [[package]]
 name = "ccf"
-version = "0.1.2"
+version = "0.2.1"
 source = { registry = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/simple" }
-sdist = { url = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/files/de1862834a4b61aef49b146a62014e1eea5df8e174194f6370e127bad50b39f6/ccf-0.1.2.tar.gz", hash = "sha256:de1862834a4b61aef49b146a62014e1eea5df8e174194f6370e127bad50b39f6" }
+sdist = { url = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/files/df1398fde330002d882160db47d95d4186b8be12d95f5c7f4435a9ef79f6beb1/ccf-0.2.1.tar.gz", hash = "sha256:df1398fde330002d882160db47d95d4186b8be12d95f5c7f4435a9ef79f6beb1" }
 wheels = [
-    { url = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/files/d2b5b2a4d02feb7123f96cda82dd7ab468c9573f51311460a946cbb0551db773/ccf-0.1.2-py3-none-any.whl", hash = "sha256:d2b5b2a4d02feb7123f96cda82dd7ab468c9573f51311460a946cbb0551db773" },
+    { url = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/files/5e9016f5464853983f527e8bd4cfaee944f9895333bbe78340cf601f54533234/ccf-0.2.1-py3-none-any.whl", hash = "sha256:5e9016f5464853983f527e8bd4cfaee944f9895333bbe78340cf601f54533234" },
 ]
 
 [[package]]
@@ -1080,7 +1080,7 @@ requires-dist = [
 dev = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
     { name = "allure-pytest", specifier = ">=2.16.0" },
-    { name = "ccf", specifier = "==0.1.2", index = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/simple" },
+    { name = "ccf", specifier = "==0.2.1", index = "https://git.knut.univention.de/api/v4/projects/2640/packages/pypi/simple" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", specifier = ">=0.21" },
     { name = "pytest-cov", specifier = ">=4.0.0" },

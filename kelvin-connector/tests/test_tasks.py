@@ -5,11 +5,12 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Callable, Coroutine
+from datetime import datetime
 from typing import Any, TypeVar
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
-from ccf import CallbackResult, CcfDatabaseError, Consumer, Old, TargetServiceError, Task
+from ccf import CallbackResult, CcfDatabaseError, Consumer, Old, Task
 from kelvin_connector.log import install_request_id_record_factory
 from kelvin_connector.loop_thread import AsyncioLoopThread
 from kelvin_connector.models import (
@@ -135,6 +136,7 @@ def _task(
         "num_errors": 0,
         "request_id": "req-1",
         "delay": 0,
+        "processed_not_before": datetime(2026, 1, 1),
     }
 
 
@@ -406,12 +408,12 @@ def test_runner_deletes_without_reading_old(udm_module: str, payload: Payload, k
     consumer.get_old.assert_not_called()
 
 
-def test_runner_reports_a_delete_with_a_malformed_object_id_as_failure() -> None:
+def test_runner_reports_a_delete_with_a_malformed_object_id_as_permanent_failure() -> None:
     sync_manager = AsyncMock()
 
     result = _runner(sync_manager)(_consumer(), _task("users/user", obj_id="not-a-uuid"))
 
-    assert result.kind == "Failure"
+    assert result.kind == "PermanentFailure"
     sync_manager.handle_user_delete.assert_not_awaited()
 
 
@@ -436,14 +438,14 @@ def test_runner_skips_unknown_object_types_without_reading_old() -> None:
     consumer.get_old.assert_not_called()
 
 
-def test_runner_reports_invalid_data_as_failure_without_values() -> None:
+def test_runner_reports_invalid_data_as_permanent_failure_without_values() -> None:
     sync_manager = AsyncMock()
     new = _user_payload()
     new["properties"]["birthday"] = "secret-not-a-date"
 
     result = _runner(sync_manager)(_consumer(), _task("users/user", new))
 
-    assert result.kind == "Failure"
+    assert result.kind == "PermanentFailure"
     assert result.msg is not None
     assert "properties.birthday" in result.msg
     assert "secret-not-a-date" not in result.msg
@@ -496,13 +498,13 @@ def test_runner_logs_with_the_request_id_on_the_loop_thread() -> None:
 def test_runner_reports_a_timeout_as_failure() -> None:
     result = _runner(exc=TimeoutError())(_consumer(), _task("users/user", _user_payload()))
 
-    assert result == CallbackResult.Failure("processing did not finish within 10s")
+    assert result == CallbackResult.UnexpectedFailure("processing did not finish within 10s")
 
 
 def test_runner_reports_other_errors_as_failure() -> None:
     result = _runner(exc=RuntimeError("db down"))(_consumer(), _task("users/user", _user_payload()))
 
-    assert result == CallbackResult.Failure("RuntimeError: db down")
+    assert result == CallbackResult.UnexpectedFailure("RuntimeError: db down")
 
 
 def test_runner_reports_an_unreadable_old_table_as_failure() -> None:
@@ -510,7 +512,7 @@ def test_runner_reports_an_unreadable_old_table_as_failure() -> None:
 
     result = _runner()(_consumer(exc=OSError("ccf db down")), task)
 
-    assert result == CallbackResult.Failure("OSError: ccf db down")
+    assert result == CallbackResult.UnexpectedFailure("OSError: ccf db down")
 
 
 def test_runner_lets_a_ccf_database_error_escape() -> None:
@@ -552,14 +554,12 @@ class _DriverError(Exception):
 def test_runner_pauses_the_ccf_while_the_kelvin_db_is_unavailable(exc: DBAPIError) -> None:
     task = _task("users/user", _user_payload())
     attrs = dict(task["attrs"])
-    runner = _runner(exc=exc)
-    consumer = _consumer()
 
-    with pytest.raises(TargetServiceError, match="the Kelvin DB is unavailable") as raised:
-        runner(consumer, task)
+    result = _runner(exc=exc)(_consumer(), task)
 
-    assert raised.value.delay == KELVIN_DB_UNAVAILABLE_DELAY
-    assert raised.value.__cause__ is exc
+    assert result == CallbackResult.BlockingFailure(
+        f"the Kelvin DB is unavailable: {type(exc).__name__}: {exc}", delay=KELVIN_DB_UNAVAILABLE_DELAY
+    )
     assert task["attrs"] == attrs
 
 
@@ -575,6 +575,6 @@ def test_runner_reports_other_database_errors_as_failure(exc: DBAPIError) -> Non
     # They may be specific to the object: a pause would retry it forever.
     result = _runner(exc=exc)(_consumer(), _task("users/user", _user_payload()))
 
-    assert result.kind == "Failure"
+    assert result.kind == "UnexpectedFailure"
     assert result.msg is not None
     assert result.msg.startswith(f"{type(exc).__name__}: ")

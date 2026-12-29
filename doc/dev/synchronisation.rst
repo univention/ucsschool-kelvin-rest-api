@@ -87,7 +87,7 @@ The connector runs on the Common Connector Framework (CCF).
 The CCF fetches the Provisioning messages, keeps them in its own task queue
 and calls the connector's Python callback once per task.
 The connector image (Docker target ``connector-prod``) is the CCF's
-``ccf-python-postgres`` image plus the callback:
+``ccf-python`` image plus the callback:
 the sources of ``kelvin-connector`` and ``ucsschool-objects``
 and their third-party dependencies, installed for the image's Python.
 The Dockerfile sets the CCF variables that belong to the image
@@ -266,18 +266,20 @@ The callback reports one result per task:
   so an outage of the database never sends a task to the morgue.
 * **Kelvin DB unavailable** (connection refused or lost,
   the server shutting down or starting up)
-  → the callback raises ``ccf.TargetServiceError``.
+  → ``BlockingFailure``.
   The CCF pauses all processing for 30 seconds
   and then runs the same task again first, without counting an error,
   so an outage of the Kelvin DB never sends a task to the morgue.
   Other database errors (e.g. a deadlock or a statement timeout)
-  may be specific to one object and count as ``Failure``.
-* **Other error or timeout** → ``Failure``.
-  A validation error reports the failing fields and messages
-  but not their values.
-  The CCF retries the task with a growing delay
-  and moves it to the morgue after ``MAX_ALLOWED_ERRORS`` failures
-  (default 3, set in the connector image).
+  may be specific to one object and count as ``UnexpectedFailure``.
+* **Invalid data** (the validation of the event payload fails)
+  → ``PermanentFailure``.
+  Retrying cannot fix it, so the CCF moves the task to the morgue at once.
+  The message names the failing fields but not their values.
+* **Other error or timeout** → ``UnexpectedFailure``.
+  The CCF retries the task with a growing delay, ``MAX_ALLOWED_ERRORS`` times
+  (3, set in the connector image),
+  and moves it to the morgue when the last retry fails, too.
   A later event touching the same object replaces the task
   and repairs the state (modify-on-missing recreates the object).
 

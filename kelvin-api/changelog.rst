@@ -113,7 +113,7 @@ v4.2.0 (TBD)
 * Changed (version 2 API only): The Kelvin connector runs on the Common Connector Framework.
   It keeps the received changes in the new schema ``ccf`` of the Kelvin database
   and retries a failed change with a growing delay instead of restarting the container.
-  A change that still fails after three attempts, or whose data is invalid,
+  A change that still fails after three retries, or whose data is invalid,
   is kept in the table ``ccf.morgue`` instead of being discarded.
   While the Kelvin database is unavailable, the connector pauses
   and then retries the change without counting an attempt.

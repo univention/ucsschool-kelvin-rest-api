@@ -45,7 +45,7 @@ dev = [
     "aiosqlite>=0.22.1",
     "allure-pytest>=2.16.0",
     # The version of the connector's base image (docker/Dockerfile).
-    "ccf==0.1.2",
+    "ccf==0.2.1",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.21",
     "pytest-cov>=4.0.0",

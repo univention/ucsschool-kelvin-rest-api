@@ -179,7 +179,7 @@ Debug the sync flow
   restart the container.
 * Telltale log signatures: "not found on modify event, creating",
   "… not yet in mapper", "mapped but the … object is not in the Kelvin
-  Database". A task that failed ``MAX_ALLOWED_ERRORS`` times (3) is moved to
-  the ``ccf.morgue`` table.
+  Database". A task with invalid data is moved to the ``ccf.morgue`` table at
+  once, any other failing task after ``MAX_ALLOWED_ERRORS`` (3) retries.
 
 See :doc:`synchronisation` for the full event flow and retry policy.

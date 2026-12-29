@@ -25,7 +25,7 @@ import re
 from collections.abc import Coroutine, Mapping
 from typing import cast
 
-from ccf import CallbackResult, CcfDatabaseError, Consumer, TargetServiceError, Task
+from ccf import CallbackResult, CcfDatabaseError, Consumer, Task
 from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
@@ -278,27 +278,27 @@ class TaskRunner:
         except DBAPIError as exc:
             if not _kelvin_db_unavailable(exc):
                 logger.exception("Object %s failed", task["obj_id"])
-                return CallbackResult.Failure(f"{type(exc).__name__}: {exc}")
+                return CallbackResult.UnexpectedFailure(f"{type(exc).__name__}: {exc}")
             # Not the task's fault, and every other task would fail the same
-            # way: the CCF pauses all processing and then runs this task again
-            # first, without counting an error.
-            raise TargetServiceError(
+            # way: the CCF logs the message, pauses all processing and then
+            # runs this task again first, without counting an error.
+            return CallbackResult.BlockingFailure(
                 f"the Kelvin DB is unavailable: {type(exc).__name__}: {exc}",
                 delay=KELVIN_DB_UNAVAILABLE_DELAY,
-            ) from exc
+            )
         except ValidationError as exc:
-            # Retrying cannot fix invalid data, but CCF's error limit moves
-            # the task to the morgue after a few attempts anyway.
+            # Retrying cannot fix invalid data: straight to the morgue. A later
+            # change of the object is a new task.
             summary = _validation_summary(exc)
             logger.error("Object %s is malformed: %s", task["obj_id"], summary)
-            return CallbackResult.Failure(summary)
+            return CallbackResult.PermanentFailure(summary)
         except TimeoutError:
             msg = f"processing did not finish within {self.timeout}s"
             logger.error("Object %s failed: %s", task["obj_id"], msg)
-            return CallbackResult.Failure(msg)
+            return CallbackResult.UnexpectedFailure(msg)
         except Exception as exc:
             logger.exception("Object %s failed", task["obj_id"])
-            return CallbackResult.Failure(f"{type(exc).__name__}: {exc}")
+            return CallbackResult.UnexpectedFailure(f"{type(exc).__name__}: {exc}")
 
     def _run(self, consumer: Consumer, task: Task) -> CallbackResult:
         udm_module = task["udm_module"]
