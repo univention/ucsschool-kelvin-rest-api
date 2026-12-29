@@ -11,11 +11,8 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "loguru>=0.7.3",
-    "provisioning-consumer-lib>=0.9.9",
-    "pydantic>=2.12",
     "python-ldap>=3.4.4",
-    "requests>=2.32.4",
+    "pydantic>=2.12",
     "sqlalchemy>=2.1",
     "ucsschool-objects",
 ]
@@ -23,9 +20,6 @@ dependencies = [
 [build-system]
 requires = ["uv_build>=0.12.19,<0.13.0"]
 build-backend = "uv_build"
-
-[project.scripts]
-connector = "kelvin_connector.connector:main"
 
 [tool.pytest.ini_options]
 addopts = "--verbose --showlocals -p no:warnings  --cov=kelvin_connector --cov-report=term-missing"
@@ -51,6 +45,8 @@ dev = [{ include-group = "test" }]
 test = [
     "aiosqlite>=0.22.1",
     "allure-pytest>=2.16.0",
+    # The version of the connector's base image (docker/Dockerfile).
+    "ccf==0.2.1",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.21",
     "pytest-cov>=4.0.0",

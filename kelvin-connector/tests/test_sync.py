@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import uuid
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -9,7 +10,6 @@ from conftest import make_group, make_role, make_school, make_user
 from kelvin_connector.models import (
     DeletedObjectProperties,
     DeletePayload,
-    EventBase,
     GroupCreateEvent,
     GroupDeleteEvent,
     GroupModifyEvent,
@@ -52,8 +52,6 @@ from ucsschool_objects.core.domain.models import (
     is_loaded,
 )
 
-_TS = "2024-01-01T00:00:00"
-
 
 def _assert_fully_loaded(created):
     """Objects handed to create() must be fully loaded.
@@ -71,8 +69,6 @@ def _assert_fully_loaded(created):
 
 
 def _user_create_event(uid, extra_props=None, dn="uid=testuser,cn=users,dc=test"):
-    id = "testuser"
-    position = "cn=users,dc=test"
     props = UserProperties.model_validate(
         dict(
             univentionObjectIdentifier=uid,
@@ -93,16 +89,11 @@ def _user_create_event(uid, extra_props=None, dn="uid=testuser,cn=users,dc=test"
     if extra_props:
         props = type(props)(**{**props.model_dump(), **extra_props})
     return UserCreateEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        new=UserPayload(dn=dn, id=id, objectType="users/user", position=position, properties=props),
+        new=UserPayload(dn=dn, properties=props),
     )
 
 
 def _user_modify_event(uid, extra_props=None, dn="uid=testuser,cn=users,dc=test"):
-    id = "testuser"
-    position = "cn=users,dc=test"
-    objectType = "users/user"
     props = UserProperties.model_validate(
         dict(
             univentionObjectIdentifier=uid,
@@ -123,31 +114,21 @@ def _user_modify_event(uid, extra_props=None, dn="uid=testuser,cn=users,dc=test"
     if extra_props:
         props = type(props)(**{**props.model_dump(), **extra_props})
     return UserModifyEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        new=UserPayload(dn=dn, id=id, objectType=objectType, position=position, properties=props),
+        new=UserPayload(dn=dn, properties=props),
     )
 
 
 def _user_delete_event(uid):
     return UserDeleteEvent(
-        timestamp=_TS,
-        sequence_number=1,
         old=DeletePayload(
             dn="uid=testuser,cn=users,dc=test",
-            id="testuser",
-            objectType="users/user",
-            position="cn=users,dc=test",
-            properties=DeletedObjectProperties(univentionObjectIdentifier=uid, username="testuser"),
+            properties=DeletedObjectProperties(univentionObjectIdentifier=uid),
         ),
     )
 
 
 def _group_create_event(uid, name="testschool-group", extra_props=None):
     dn = f"cn={name},cn=klassen,dc=test"
-    id = name
-    position = "cn=klassen,dc=test"
-    objectType = "groups/group"
     props = GroupProperties(
         univentionObjectIdentifier=uid,
         name=name,
@@ -161,17 +142,12 @@ def _group_create_event(uid, name="testschool-group", extra_props=None):
     if extra_props:
         props = type(props)(**{**props.model_dump(), **extra_props})
     return GroupCreateEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        new=GroupPayload(dn=dn, id=id, objectType=objectType, position=position, properties=props),
+        new=GroupPayload(dn=dn, properties=props),
     )
 
 
 def _group_modify_event(uid, name="testschool-group", extra_props=None):
     dn = f"cn={name},cn=klassen,dc=test"
-    id = name
-    position = "cn=klassen,dc=test"
-    objectType = "groups/group"
     props = GroupProperties(
         univentionObjectIdentifier=uid,
         name=name,
@@ -185,9 +161,7 @@ def _group_modify_event(uid, name="testschool-group", extra_props=None):
     if extra_props:
         props = type(props)(**{**props.model_dump(), **extra_props})
     return GroupModifyEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        new=GroupPayload(dn=dn, id=id, objectType=objectType, position=position, properties=props),
+        new=GroupPayload(dn=dn, properties=props),
     )
 
 
@@ -198,11 +172,7 @@ def _group_delete_event(uid, name="testschool-group"):
         name=name,
     )
     return GroupDeleteEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        old=DeletePayload(
-            dn=dn, id=name, objectType="groups/group", position="cn=klassen,dc=test", properties=props
-        ),
+        old=DeletePayload(dn=dn, properties=props),
     )
 
 
@@ -216,11 +186,7 @@ def _school_create_event(uid, name="testschool", extra_props=None):
     if extra_props:
         props = type(props)(**{**props.model_dump(), **extra_props})
     return SchoolCreateEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        new=SchoolPayload(
-            dn=dn, id=name, objectType="container/ou", position="dc=test", properties=props
-        ),
+        new=SchoolPayload(dn=dn, properties=props),
     )
 
 
@@ -234,11 +200,7 @@ def _school_modify_event(uid, name="testschool", extra_props=None):
     if extra_props:
         props = type(props)(**{**props.model_dump(), **extra_props})
     return SchoolModifyEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        new=SchoolPayload(
-            dn=dn, id=name, objectType="container/ou", position="dc=test", properties=props
-        ),
+        new=SchoolPayload(dn=dn, properties=props),
     )
 
 
@@ -249,11 +211,7 @@ def _school_delete_event(uid, name="testschool"):
         name=name,
     )
     return SchoolDeleteEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        old=DeletePayload(
-            dn=dn, id=name, objectType="container/ou", position="dc=test", properties=props
-        ),
+        old=DeletePayload(dn=dn, properties=props),
     )
 
 
@@ -266,13 +224,8 @@ def _host_group_create_event(uid, name="OUdemoschool-DC-Edukativnetz", hosts=Non
         hosts=hosts or [],
     )
     return HostGroupCreateEvent(
-        timestamp=_TS,
-        sequence_number=1,
         new=HostGroupPayload(
             dn=dn,
-            id=name,
-            objectType="groups/group",
-            position="cn=ucsschool,cn=groups,dc=test",
             properties=props,
         ),
     )
@@ -287,35 +240,21 @@ def _host_group_modify_event(uid, name="OUdemoschool-DC-Verwaltungsnetz", hosts=
         hosts=hosts or [],
     )
     return HostGroupModifyEvent(
-        timestamp=_TS,
-        sequence_number=1,
         new=HostGroupPayload(
             dn=dn,
-            id=name,
-            objectType="groups/group",
-            position="cn=ucsschool,cn=groups,dc=test",
             properties=props,
         ),
     )
 
 
-def _host_group_delete_event(uid, name="OUdemoschool-DC-Edukativnetz"):
+def _host_group_delete_event(
+    uid: uuid.UUID, name: str = "OUdemoschool-DC-Edukativnetz"
+) -> HostGroupDeleteEvent:
     dn = f"cn={name},cn=ucsschool,cn=groups,dc=test"
-    props = HostGroupProperties(
-        univentionObjectIdentifier=uid,
-        name=name,
-        description="DC host group",
-        hosts=[],
-    )
     return HostGroupDeleteEvent(
-        timestamp=_TS,
-        sequence_number=1,
-        old=HostGroupPayload(
+        old=DeletePayload(
             dn=dn,
-            id=name,
-            objectType="groups/group",
-            position="cn=ucsschool,cn=groups,dc=test",
-            properties=props,
+            properties=DeletedObjectProperties(univentionObjectIdentifier=uid, name=name),
         ),
     )
 
@@ -709,13 +648,8 @@ async def test_handle_user_create_generates_record_uid_and_source_uid(
         userexpiry=None,
     )
     event = UserCreateEvent(
-        timestamp=_TS,
-        sequence_number=1,
         new=UserPayload(
             dn="uid=autouser,cn=users,dc=test",
-            id="autouser",
-            objectType="users/user",
-            position="cn=users,dc=test",
             properties=props,
         ),
     )
@@ -778,13 +712,8 @@ async def test_handle_user_modify_skips_modify_when_patch_is_empty(manager, mock
         userexpiry=None,
     )
     event = UserModifyEvent(
-        timestamp=_TS,
-        sequence_number=1,
         new=UserPayload(
             dn="uid=testuser,dc=test",
-            id="testuser",
-            objectType="users/user",
-            position="cn=users,dc=test",
             properties=props,
         ),
     )
@@ -998,13 +927,8 @@ async def test_handle_user_modify_generates_record_uid_and_source_uid(
         userexpiry=None,
     )
     event = UserModifyEvent(
-        timestamp=_TS,
-        sequence_number=1,
         new=UserPayload(
             dn="uid=testuser,dc=test",
-            id="testuser",
-            objectType="users/user",
-            position="cn=users,dc=test",
             properties=props,
         ),
     )
@@ -1235,13 +1159,8 @@ async def test_handle_group_modify_skips_modify_when_patch_is_empty(manager, moc
         guardianMemberRoles=[],
     )
     event = GroupModifyEvent(
-        timestamp=_TS,
-        sequence_number=1,
         new=GroupPayload(
             dn="cn=testschool-group,dc=test",
-            id="testschool-group",
-            objectType="groups/group",
-            position="cn=klassen,dc=test",
             properties=props,
         ),
     )
@@ -1558,6 +1477,35 @@ async def test_handle_host_group_delete_clears_servers(manager, mock_storage, mo
     assert all(op["op"] == "remove" for op in server_ops)
 
 
+@pytest.mark.parametrize(
+    "name, field",
+    [
+        ("oudemoschool-dc-edukativnetz", "educational_servers"),
+        ("oudemoschool-dc-verwaltungsnetz", "administrative_servers"),
+    ],
+)
+async def test_handle_host_group_delete_with_a_lower_case_name(
+    manager: SynchronizationManager, mock_storage: MagicMock, name: str, field: str
+) -> None:
+    # On a delete, the name comes from the CCF's normalized (lower case) DN.
+    school = make_school("demoschool")
+    school.educational_servers = {"server1"}
+    school.administrative_servers = {"server2"}
+    schools: MagicMock = mock_storage.schools
+    schools.search.return_value = [school]
+    event = HostGroupDeleteEvent(
+        old=DeletePayload(
+            dn=f"cn={name},cn=ucsschool,cn=groups,dc=test",
+            properties=DeletedObjectProperties(univentionObjectIdentifier=uuid.uuid4(), name=name),
+        ),
+    )
+
+    await manager.handle_host_group_delete(event)
+
+    patch = cast("list[dict[str, str]]", schools.modify.call_args[0][1])
+    assert {op["path"].split("/")[1] for op in patch} == {field}
+
+
 async def test_handle_host_group_delete_ignores_missing_school(manager, mock_storage, mock_mapper):
     # The school may already be gone (OU deleted); deleting its host group is
     # then a no-op rather than an error.
@@ -1715,31 +1663,6 @@ async def test_handle_school_create_already_exists_no_changes(manager, mock_stor
 
 
 # ── Delete-not-found paths ────────────────────────────────────────────────────
-
-
-_OLD_ID, _NEW_ID = uuid.uuid4(), uuid.uuid4()
-
-
-@pytest.mark.parametrize(
-    "kind,delete,modify",
-    [
-        ("user", _user_delete_event(_OLD_ID), _user_modify_event(_NEW_ID)),
-        ("group", _group_delete_event(_OLD_ID), _group_modify_event(_NEW_ID)),
-        ("school", _school_delete_event(_OLD_ID), _school_modify_event(_NEW_ID)),
-    ],
-)
-async def test_handle_replace_deletes_old_and_modifies_new(
-    manager: SynchronizationManager,
-    mock_storage: MagicMock,
-    kind: str,
-    delete: EventBase,
-    modify: EventBase,
-) -> None:
-    objects = getattr(mock_storage, f"{kind}s")
-    objects.get.side_effect = EntityNotFound(kind, str(_NEW_ID))
-    await getattr(manager, f"handle_{kind}_replace")(delete, modify)
-    objects.delete.assert_called_once_with(_OLD_ID)
-    assert objects.get.call_args.args == (_NEW_ID,)
 
 
 async def test_handle_user_delete_ignores_not_found(manager, mock_storage, mock_mapper):

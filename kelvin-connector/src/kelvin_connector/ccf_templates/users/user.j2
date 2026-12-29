@@ -1,0 +1,6 @@
+{#- Every property, not a fixed list: the Kelvin DB stores an object's full
+    UDM properties (sync.py, _udm_properties), and the API serves the subset
+    configured in `mapped_udm_properties` (any property, extended attributes
+    included). That is configuration read at request time, so a changed
+    configuration needs no resync. -#}
+{"dn": {{ message.dn }}, "properties": {{ message.properties }}}
