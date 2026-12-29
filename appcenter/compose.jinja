@@ -63,5 +63,8 @@ print(hostname)
       # second connector on the same database refuses to process its tasks.
       # After a rename of the host: `kelvin-connector enable --force`.
       UNIQUE_OWNER_ID: @%@hostname@%@
+      # Recorded in the CCF's `meta` table (`ccf_hostname`): which machine's
+      # connector last ran on the Kelvin DB.
+      CCF_HOSTNAME: @%@hostname@%@.@%@domainname@%@
     env_file:
       - /var/lib/univention-appcenter/apps/ucsschool-kelvin-rest-api/conf/provisioning/connector.env

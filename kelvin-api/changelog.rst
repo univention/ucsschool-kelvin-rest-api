@@ -117,6 +117,7 @@ v4.2.0 (TBD)
   is kept in the table ``ccf.morgue`` instead of being discarded.
   While the Kelvin database is unavailable, the connector pauses
   and then retries the change without counting an attempt.
+  The connector container no longer runs as ``root``.
 
 v4.1.0 (2026-10-01)
 -------------------

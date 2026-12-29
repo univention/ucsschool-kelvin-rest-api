@@ -108,6 +108,19 @@ The App sets it to the UCR variable ``hostname``.
 After the host was renamed, or to hand the schema over to another host's connector,
 stop the old connector and run ``kelvin-connector enable --force`` in the new one.
 
+The App also sets ``CCF_HOSTNAME`` to the host's FQDN.
+The CCF records it, with its version and the container ID,
+in its ``meta`` table (keys ``ccf_*``),
+so it shows which connector last ran on the Kelvin DB.
+
+The CCF image runs as distroless' ``nonroot`` user (uid ``65532``), not as root.
+The callback reads the Kelvin DB secret ``/etc/ucsschool/kelvin/postgresql-kelvin.secret``,
+so ``configure_host`` makes uid ``65532`` its owner
+(group ``DC Backup Hosts``, mode ``640``)
+on install, upgrade and after a change of the App settings.
+Being the owner, the connector can read the file
+whatever mode the App Center writes it with.
+
 The CCF verifies the TLS certificates of the Provisioning API and of PostgreSQL
 against the files named by ``SSL_CERT_FILE`` and ``SSL_CERT_DIR``.
 The CCF image sets ``SSL_CERT_DIR`` to its own, empty directory ``/etc/ccf/ca/``.
@@ -157,7 +170,8 @@ mirroring the rest of the project:
 
 ``ccf_templates/``
    CCF provisioning templates that turn each message into the task's ``attrs``:
-   ``{"dn": <DN as sent>, "properties": <new.properties>}``.
+   ``{"dn": {{ message.dn }}, "properties": {{ message.properties }}}``
+   (``message`` is the message's ``new`` side).
    The CCF's own ``task["dn"]`` is normalized (converted to lower case),
    but the Kelvin DB's DN mapping needs the DN as sent.
    A delete arrives with empty ``attrs``.

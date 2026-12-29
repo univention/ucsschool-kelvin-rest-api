@@ -170,8 +170,11 @@ COPY kelvin-connector/src /app/kelvin-connector/src
 # The CCF configuration that belongs to the image. The deployment provides
 # the rest: PROVISIONING_HOSTNAME, PROVISIONING_NAME, PROVISIONING_PASSWORD,
 # DATABASE_URL (the Kelvin DB with `options=-csearch_path=ccf`),
-# UNIQUE_OWNER_ID (the host name in the App), and for the
-# callback LDAP_SERVER_TYPE and the UCSSCHOOL_KELVIN_DB_* settings.
+# UNIQUE_OWNER_ID (the host name in the App), CCF_HOSTNAME (optional, the
+# machine), and for the callback LDAP_SERVER_TYPE and the UCSSCHOOL_KELVIN_DB_*
+# settings. The image runs as the CCF image's user 65532: the files the
+# callback reads must be readable by it (the App makes it the owner of the
+# Kelvin DB secret, see appcenter/includes/configure_host).
 ENV PYTHON_CALLBACK=kelvin_connector.ccf_callback \
     PYTHON_CALLBACK_PATH=/app/kelvin-connector/src:/app/ucsschool-objects/src:/app/site-packages \
     CCF_TEMPLATES_DIR=/app/kelvin-connector/src/kelvin_connector/ccf_templates \
