@@ -350,10 +350,12 @@ test kelvin-connector:
   rules:
     - changes:
         - kelvin-connector/**/*
+  # The connector image is the distroless CCF image (no shell, no test
+  # tools); the Kelvin image's venv holds the connector with its test group.
   needs:
-    - job: build_docker_image_connector
+    - job: build_docker_image_kelvin
   image:
-    name: $IMAGE_TAG_CONNECTOR
+    name: $IMAGE_TAG_KELVIN
     entrypoint: [""]
   script:
     - cd kelvin-connector
