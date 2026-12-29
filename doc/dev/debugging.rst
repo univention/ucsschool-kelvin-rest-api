@@ -22,10 +22,10 @@ Kelvin consists of two processes with **different logging stacks**:
 
      %(asctime)s %(levelname)-5s [<pid>][<correlation_id>] %(module)s.%(funcName)s:%(lineno)d  %(message)s
 
-* The **Kelvin Connector** uses `loguru <https://loguru.readthedocs.io/en/stable/>`_ and
-  logs to **stderr**.
+* The **Kelvin Connector** uses Python's ``logging``, and the Common Connector
+  Framework (CCF) writes the records to the container's output.
 
-The connector writes no log files. Its loguru output goes to stderr only, so
+The connector writes no log files, so
 ``docker logs`` on the connector container (compose service ``provisioning`` in
 production, or ``connector`` in the local dev stack) is the place to read it.
 
@@ -63,16 +63,13 @@ Log levels
        ``constants.py`` (``DEFAULT_LOG_LEVELS``) keep ``sqlalchemy`` /
        ``alembic`` at ``WARNING``
    * - Connector
-     - environment variable ``KELVIN_CONNECTOR_LOG_LEVEL`` (loguru levels
-       ``TRACE``…``CRITICAL``)
-     - ``DEBUG``
+     - environment variable ``LOG_LEVEL`` (``trace``…``error``)
+     - ``info``
 
 The connector's levels are meaningful when debugging sync:
-``TRACE``/``DEBUG`` = per-event flow and lookups, ``INFO`` = each successful
-create/modify/delete and each skipped-as-irrelevant event, ``WARNING`` =
-recoverable inconsistencies (for example object recreated on a modify), ``ERROR`` =
-an event failed and is redelivered, ``CRITICAL`` = an event was dropped
-after exhausting its delivery budget, or a fatal startup error.
+``trace``/``debug`` = per-event flow and lookups, ``info`` = each processed or
+skipped event, ``warning`` = recoverable inconsistencies (for example object
+recreated on a modify), ``error`` = a task failed.
 
 Correlation IDs
 ^^^^^^^^^^^^^^^
@@ -188,23 +185,16 @@ place to look when a reference "cannot be found".
 Debug the sync flow
 ^^^^^^^^^^^^^^^^^^^
 
-* Watch the connector container's logs; raise ``KELVIN_CONNECTOR_LOG_LEVEL`` to
-  ``DEBUG`` or ``TRACE`` for per-event detail. Every event logs its
-  ``sequence_number`` ("Event N has been fetched" / "…processed successfully")
-  and skip reasons.
-* Remember the connector only runs on the Primary
-  (``LDAP_SERVER_TYPE=master``); elsewhere it sleeps and does nothing.
-* Confirm the subscription is set up: the ``provisioning_config.json`` file must
-  exist in the connector's conf directory, and the ``kelvin-connector``
-  subscription must be registered and prefilled. The queue can be inspected through
-  the Provisioning REST API
-  (``/v1/subscriptions/kelvin-connector/messages/next``).
-* Startup gating: ``docker/start-connector.sh`` blocks until
-  ``provisioning_config.json`` and Kelvin's ``/health`` endpoint are available
-  (each with a ~120 s timeout). If the connector never seems to start, check
-  those preconditions first.
+* Watch the connector container's logs; set ``LOG_LEVEL`` to ``debug`` or
+  ``trace`` for per-event detail. All lines of a task carry its request ID.
+* ``kelvin-connector healthcheck`` in the container shows whether the setup is
+  stuck and why, for example because Kelvin isn't healthy yet. On other
+  systems than the Primary, the setup never finishes, on purpose.
+* If ``PROVISIONING_PASSWORD`` or ``DATABASE_URL`` is missing or outdated, rerun
+  the join script. It writes both to ``conf/provisioning/connector.env``.
+* Look for failed tasks in the table ``ccf.morgue``.
 * Telltale log signatures: "not found on modify event, creating",
-  "… not yet in mapper", "mapped but the … object is not in the Kelvin
-  Database", and "Dropping event N after 3 failed deliveries".
+  "… not yet in mapper", and "mapped but the … object is not in the Kelvin
+  Database".
 
 See :doc:`synchronisation` for the full event flow and retry policy.

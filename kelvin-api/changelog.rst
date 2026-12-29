@@ -94,6 +94,13 @@ and values of these variables that are set inside the container with ``ucr set``
   from a missing object that a stored object refers to.
   Changing a group now fails, as creating one already did,
   if a member has no membership in the group's school (Issue #224).
+* Changed (version 2 API only): The Kelvin connector runs on the Common Connector Framework (Issue #249).
+  A change that fails no longer restarts the container.
+  The connector retries it up to three times
+  and then keeps it in the table ``ccf.morgue`` of the Kelvin database instead of discarding it.
+  While the Kelvin database is unavailable, the connector waits.
+  After changing the database settings of the app, run the join script on the Primary Directory Node,
+  see :ref:`configuration-database`.
 
 v5.0.0 (2026-11-12)
 -------------------

@@ -388,7 +388,7 @@ Kelvin talks to the following external systems:
      - authentication binds, group-membership lookups, and direct reads for
        attributes not exposed by UDM.
    * - Nubus Provisioning service
-     - HTTPS / JSON (provisioning-consumer library)
+     - HTTPS / JSON (Common Connector Framework)
      - the event source consumed by the Kelvin Connector.
    * - PostgreSQL
      - SQL (async SQLAlchemy + psycopg)

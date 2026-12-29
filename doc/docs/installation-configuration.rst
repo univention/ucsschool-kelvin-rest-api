@@ -557,12 +557,19 @@ There are three app settings that control the database connection: ``ucsschool/k
 
    On multi-node installations, do this on every node that has the app installed.
 
+   On the Primary Directory Node, also run the join script,
+   which passes the changed settings on to the Kelvin connector:
+
+   .. code-block:: console
+
+       $ univention-run-join-scripts --force --run-scripts 50ucsschool-kelvin-rest-api.inst
+
 When you install Kelvin on multiple nodes,
 all other Kelvin apps use the database that the first app installation creates.
 
 When you have existing Kelvin installations and want to use a different database,
 you need to change the Kelvin app settings on all nodes manually,
-then restart the app on each of those nodes as described above.
+then restart the app on each of those nodes and run the join script on the Primary Directory Node as described above.
 
 .. code-block:: console
    :caption: Changing the database URL from the command line

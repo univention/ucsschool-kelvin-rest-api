@@ -53,8 +53,9 @@ Components involved
        UDM->>LDAP: persist
        LDAP-->>Provisioning: change event (async)
        Connector->>Provisioning: pull next event
-       Connector->>KelvinDB: upsert/delete<br>if valid event
+       Connector->>KelvinDB: store as task
        Connector->>Provisioning: acknowledge event
+       Connector->>KelvinDB: process task: upsert/delete
 
        Note over Client,KelvinDB: v2 read path
        Client->>KelvinAPI: GET /v2/...
@@ -65,7 +66,7 @@ Components involved
 The relevant code locations are:
 
 * Connector source: ``kelvin-connector/src/kelvin_connector/``
-  (see ``connector.py``, ``consumer.py``, ``sync.py``).
+  (see ``ccf_callback.py``, ``connector.py``, ``tasks.py``, ``sync.py``).
 * Storage session and domain models:
   ``ucsschool-objects/src/ucsschool_objects/``
   (see ``core/domain/``, ``core/adapters/sqlalchemy/``,
@@ -79,37 +80,78 @@ Sync architecture
 -----------------
 
 The connector is a **pure event → SQL projector**. It never reads back from UDM
-or LDAP: the Provisioning events carry the full ``new`` / ``old`` object state,
-and the connector only *writes* to the Kelvin DB through the
-``ucsschool-objects`` library.
+or LDAP: the Provisioning events carry the full object state, and the connector
+only *writes* to the Kelvin DB through the ``ucsschool-objects`` library.
 
-It is structured as three layers (ports-and-adapters), mirroring the rest of the
+It runs on the Common Connector Framework (CCF).
+The CCF fetches the Provisioning messages, stores each one as a task in its own queue,
+and calls the connector's Python callback once per task.
+The connector image (Docker target ``connector-prod``) is the CCF's ``ccf-python`` image
+plus ``kelvin-connector``, ``ucsschool-objects``, and their dependencies.
+
+The callback is structured in layers (ports-and-adapters), mirroring the rest of the
 project:
 
-``connector.py``
-   the process entry point (the ``connector`` console script). It reads its
-   configuration from the environment, builds the SQLAlchemy engine and
-   ``KelvinStorageSessionFactory``, wires up the consumer, and runs
-   ``asyncio.run(consumer.consume_loop())``.
+``ccf_callback.py`` and ``connector.py``
+   the module that the CCF imports, and its setup function.
+   The setup checks the configuration, waits until Kelvin is healthy
+   (Kelvin migrates the Kelvin DB on start), and creates the database engine.
+   If the setup fails, the CCF logs the reason and retries it every 30 seconds.
+   The container stays up.
 
-``consumer.py``
-   event ingestion — ``KelvinConnectorEventHandler`` (relevance filtering and
-   dispatch by object type / operation) and ``KelvinConsumerModule`` (the retry
-   policy, see `Reliability`_).
+``ccf_templates/``
+   templates that turn a message into the task's ``attrs``: the DN and the UDM properties.
+   A delete has empty ``attrs``.
+
+``tasks.py``
+   the relevance filter, the dispatch by object type and operation,
+   and the mapping of errors to the CCF's results (see `Reliability`_).
 
 ``sync.py``
-   ``SynchronizationManager`` — the actual Kelvin DB mutations against the
+   ``SynchronizationManager``: the actual Kelvin DB mutations against the
    ``ucsschool-objects`` domain models, each in its own database transaction.
 
 ``models.py``
    Pydantic models validating the UDM event payloads.
 
+The CCF calls the callback synchronously, but the Kelvin DB is accessed through async SQLAlchemy.
+All tasks therefore run on one long-lived event loop in a separate thread (``loop_thread.py``).
+
+Three cases are less obvious:
+
+* **Deletes** use only the object ID and the DN of the task,
+  not the CCF's table of known objects (``ccf.old``).
+  Objects that an older connector synchronized are missing there.
+* **An object without a UCS\@school role** is deleted from the Kelvin DB,
+  because it can be a former school user or group.
+* **A delete and a quick re-create of the same DN** arrive as a single event,
+  and the CCF passes on only the new object.
+  Before the connector creates an object,
+  it deletes another object that is stored under the same DN.
+
+Configuration
+^^^^^^^^^^^^^
+
+The image sets the CCF variables that belong to the callback.
+The deployment sets the others, see ``appcenter/compose.jinja``:
+
+* ``PROVISIONING_PASSWORD`` and ``DATABASE_URL`` come from
+  ``conf/provisioning/connector.env`` in the app's directory.
+  The credentials don't exist yet when the App Center starts the containers.
+  The preinst therefore creates an empty file,
+  and the join script fills it and recreates the connector container.
+* ``UNIQUE_OWNER_ID`` is the host name.
+  It binds the ``ccf`` schema to one connector, and any other connector refuses to work on it.
+  After renaming the host, run ``kelvin-connector enable --force`` in the container.
+* The container runs as the user ``nonroot`` (uid ``65532``).
+  ``configure_host`` makes this user the owner of the Kelvin DB secret.
+
 Nubus interfaces
 ^^^^^^^^^^^^^^^^
 
-* The connector consumes the **Nubus Provisioning API** through the
-  ``provisioning-consumer-lib``. It long-polls the subscription queue for the
-  next message and acknowledges each message after processing.
+* The connector consumes the **Nubus Provisioning API** through the CCF,
+  which acknowledges a message as soon as it is stored as a task, before it is processed.
+  The CCF's tables live in the schema ``ccf`` of the Kelvin DB, and the CCF migrates them itself.
 * It uses **neither** the UDM REST API **nor** LDAP directly.
 
 The subscription itself is created out-of-band (not by the connector process) by
@@ -122,7 +164,8 @@ deliberate order — ``container/ou``, then ``groups/group``, then ``users/user`
 .. note::
 
    The connector only runs on the Primary Directory Node
-   (``LDAP_SERVER_TYPE=master``). On other roles its start script sleeps.
+   (``LDAP_SERVER_TYPE=master``). On other roles the setup fails on purpose,
+   so the container stays up but idle.
    In production it runs as its own container (compose service ``provisioning``);
    in the local dev stack it is the ``connector`` service (see
    :doc:`development`).
@@ -130,30 +173,38 @@ deliberate order — ``container/ou``, then ``groups/group``, then ``users/user`
 Reliability
 ^^^^^^^^^^^
 
-Each event is processed in its own transaction that rolls back on failure, so no
-partial writes survive an error. Delivery reliability is handled by
-``KelvinConsumerModule``, which overrides the library default (the default
-crashes without acknowledging a failed event, turning any deterministically
-failing event into a *poison pill* that halts sync forever). The policy, keyed
-on the Provisioning ``num_delivered`` counter (default budget: 3 deliveries):
+Each event is processed in its own transaction that rolls back on failure,
+so no partial writes survive an error.
+The CCF keeps one pending task per object, and a newer message replaces it.
+Errors are handled by their cause:
 
-* **Malformed event** (validation error) → dropped and acknowledged immediately
-  (a retry cannot fix it).
-* **Other error, budget remaining** → logged at ``ERROR`` and re-raised
-  *without* acknowledging; the process exits and is restarted by Docker
-  (``restart: unless-stopped``), and Provisioning redelivers the event. This
-  absorbs transient DB hiccups and event-ordering races.
-* **Other error, budget exhausted** → logged at ``CRITICAL`` with the full
-  event, then acknowledged (dropped) and the process restarted. A later event
-  touching the same object repairs the dropped state (modify-on-missing
-  recreates the object).
+.. list-table::
+   :header-rows: 1
+   :widths: 3 2 4
 
-.. attention::
+   * - Error
+     - CCF result
+     - Effect
+   * - Invalid data
+     - ``PermanentFailure``
+     - The task moves to the morgue at once, because a retry can't fix it.
+   * - Kelvin DB unavailable
+     - ``BlockingFailure``
+     - All processing pauses for 30 seconds. The task is then retried without counting an error.
+   * - Any other error or a timeout
+     - ``UnexpectedFailure``
+     - The task is retried three times with a growing delay and then moves to the morgue.
 
-   There is **no dead-letter queue**. "Dead-letter handling" is effectively
-   "log at ``CRITICAL`` and drop after 3 deliveries, relying on future events to
-   repair the object". This retry policy is a stopgap intended to move into the
-   provisioning-consumer library upstream.
+A later event for an object in the morgue repairs its state,
+because a modify creates a missing object.
+
+The morgue is the table ``ccf.morgue``.
+The ``kelvin-connector`` command in the connector container shows its content and retries tasks:
+
+.. code-block:: console
+
+   $ docker exec <container> kelvin-connector summarize-morgue
+   $ docker exec <container> kelvin-connector retry-from-morgue --obj-id <uuid>
 
 Events
 ------
@@ -190,7 +241,7 @@ Not everything is cached. The relevance filter requires a ``ucsschoolRole`` and:
   groups above,
 * skips groups that can't be synced (per-OU ``Domain Users``, the role groups, ``ouadmins``).
 
-Irrelevant events are acknowledged and skipped.
+Irrelevant events are skipped.
 
 Event schema
 ^^^^^^^^^^^^
@@ -199,9 +250,7 @@ The payload models live in ``kelvin-connector/src/kelvin_connector/models.py``
 (``UserProperties``, ``GroupProperties``, ``SchoolProperties``,
 ``HostGroupProperties``). Objects are identified by their
 ``univentionObjectIdentifier`` (a UUID), which becomes the Kelvin DB's ``public_id``.
-Each event carries a timestamp and a ``sequence_number`` plus the ``new`` and
-``old`` object state. Deletes use a permissive payload that only requires the
-identifier, because a deleted object's remaining fields may be malformed.
+A create or modify carries the object's new state, a delete only the identifier and the DN.
 
 Two details worth knowing:
 
